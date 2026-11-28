@@ -770,3 +770,37 @@ def test_sagsbehandler_noegle_raekker_kun_afklarede():
                                   ("Anne", "az22222", "az22222")]
     assert {r["vaerdiliste_external_key"] for r in raekker} == {"v_bruger_ppr"}
     assert {r["status"] for r in raekker} == {"klar"}
+
+
+def test_person_der_ikke_findes_i_sbsys_sendes_med_cpr():
+    """Forsøg 27-11-2026: SBSYS opretter måske personen fra CPR-registret."""
+    from konvertering.loaders.sag import PARTDTO_CPR
+
+    klient = Klient()
+    original = klient.kald
+
+    def kald(metode, sti, **kw):
+        if sti.endswith("/person/search"):
+            klient.log.append({"metode": metode, "sti": sti, **kw})
+            return SimpleNamespace(status=200, krop=[], korrelations_id="k")
+        return original(metode, sti, **kw)
+
+    klient.kald = kald
+    loader, afviste = _loader(klient)
+    p = loader.payload(_sag())
+    assert p["PrimaryPart"] == {PARTDTO_CPR: "010101-1234", "PartType": "Person"}
+    assert p["Parts"] == [p["PrimaryPart"]]
+    assert not afviste
+
+
+def test_firma_der_ikke_findes_afvises_stadig():
+    from konvertering.sbsys.errors import ValideringsFejl
+
+    klient = Klient()
+    loader, _ = _loader(klient)
+    loader.k.db.hent_en = lambda _sql, *_p: {"part_type": "virksomhed", "cpr": None,
+                                             "cvr": "12345678", "navn": "x"}
+    klient.kald = lambda metode, sti, **kw: SimpleNamespace(status=200, krop=[],
+                                                            korrelations_id="k")
+    with pytest.raises(ValideringsFejl):
+        loader.payload(_sag())

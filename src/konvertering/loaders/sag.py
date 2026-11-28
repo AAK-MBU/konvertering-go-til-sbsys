@@ -42,6 +42,10 @@ def afdeling_noegle(raekke: dict[str, Any]) -> str:
 
 log = logging.getLogger(__name__)
 
+# PartDto's CPR-felt (CreateSagFromSkabelonDto.PrimaryPart / Parts). Ikke det
+# samme navn som i personsøgningen (CprNummer) — SBSYS staver det forskelligt.
+PARTDTO_CPR = "CPRnummer"
+
 # Organiseringer hvor ansættelsesstedet IKKE sendes: SBSYS sætter det selv ud
 # fra sagsbehandleren (set i prod 27-11-2026: et skift af sagsbehandler på en
 # PPR-sag skiftede ansættelsesstedet med). Gælder også PPR fra 27-11-2026.
@@ -354,10 +358,26 @@ class SagLoader(Loader[Sag]):
                 regel="part_uden_nummer", felt="cpr",
             )
 
-        part_id = self._slaa_part_op(nummer, er_firma)
         # Huskes til genfindingen: soegningen angiver parten med CPR/CVR,
         # ikke med PartId.
         self._part_nummer[objekt.kilde_noegle] = (_formatér_nummer(nummer, er_firma), er_firma)
+        try:
+            part_id = self._slaa_part_op(nummer, er_firma)
+        except ValideringsFejl as fejl:
+            if er_firma or fejl.regel != "part_ikke_i_sbsys":
+                raise
+            # FORSØG (27-11-2026): personen findes ikke i SBSYS' eget register.
+            # Brugerfladen opretter den i så fald fra CPR-registret, når sagen
+            # oprettes. Vi sender parten med CPR i stedet for PartId (PartDto
+            # har CPRnummer) og ser om SBSYS gør det samme. Afviser SBSYS det,
+            # fejler sagen med SBSYS' egen fejltekst.
+            log.warning("Sag %s: den primære part findes ikke i SBSYS - sendes med CPR, "
+                        "så SBSYS kan oprette den fra CPR-registret (forsøg)",
+                        kort_noegle(objekt.kilde_noegle))
+            return {
+                PARTDTO_CPR: _formatér_nummer(nummer, er_firma),
+                self.k.endpoints.felt("part", "part_type"): "Person",
+            }
         return {
             self.k.endpoints.felt("part", "part_id"): part_id,
             self.k.endpoints.felt("part", "part_type"): "Firma" if er_firma else "Person",
