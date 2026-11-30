@@ -1017,7 +1017,7 @@ def _vaerdier_sagsbehandlere(args: argparse.Namespace) -> int:
 
     status, grund = sb.opsummering(raekker)
     print(f"\n  auto {status[sb.AUTO]}   forslag {status[sb.FORSLAG]}   afklar {status[sb.AFKLAR]}"
-          f"  (afklar bliver '{sb.UKENDT_BRUGER}', medmindre rettet_vaerdi er udfyldt)")
+          f"  (afklar kommer ikke i nøgletabellen -> MBU-systemkontoen, medmindre rettet_vaerdi er udfyldt)")
     for g, n in grund.most_common():
         print(f"  {n:>6}  {g}")
     if args.tidligere:
@@ -1028,7 +1028,7 @@ def _vaerdier_sagsbehandlere(args: argparse.Namespace) -> int:
               + (f", forsvundet fra GO: {len(forsvundne)}" if forsvundne else ""))
     print(f"\n  skrevet: {ud}")
     print("\n'forslag' godkendes med x i 'godkendt'. 'afklar': skriv AZ-identen i "
-          f"'rettet_vaerdi'. Resten bliver '{sb.UKENDT_BRUGER}'.")
+          "'rettet_vaerdi'. Resten kommer ikke i nøgletabellen og ender på MBU-systemkontoen.")
     return 0
 
 
