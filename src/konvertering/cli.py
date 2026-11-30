@@ -943,7 +943,7 @@ def _vaerdier_systembrugere(args: argparse.Namespace) -> int:
         finally:
             db.luk()
         print(f"  gemt i db:  map.vaerdilistemulighed (liste '{sy.LISTE}', {antal} rækker, "
-              f"erstattet)")
+              f"kun klar, erstattet)")
     return 0
 
 

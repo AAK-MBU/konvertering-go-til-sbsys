@@ -8,7 +8,7 @@ uden mellemrum før parentesen.
 Hver værdi tjekkes mod LIS' brugerliste:
 
 * AZ-identen findes i brugerlisten  -> klar
-* ellers (eller ingen AZ i værdien) -> uafklaret
+* ellers (eller ingen AZ i værdien) -> uafklaret (kun i Excel, ikke i tabellen)
 
 Navnet tages fra brugerlisten når personen findes der (det seneste navn),
 ellers fra værdien selv. En afvigelse mellem de to, og en bruger der ikke
@@ -103,7 +103,12 @@ def byg(lister: dict[str, list[str]], personer: dict[str, Person]) -> list[Syste
 
 
 def noegle_raekker(brugere: list[Systembruger]) -> list[dict[str, str]]:
-    """Rækker til map.vaerdilistemulighed (samme kolonner som de øvrige lister)."""
+    """Rækker til map.vaerdilistemulighed (samme kolonner som de øvrige lister).
+
+    KUN de klare (30-11-2026). Som sagsbehandler-listen og modsat de øvrige
+    værdilister: en sagsbehandler der ikke kan kobles, falder tilbage til
+    MBU-systemkontoen i konverteringen, så tabellen skal kun rumme de rigtige
+    værdier. Uafklarede står stadig i Excel-filen."""
     return [{
         "liste": LISTE,
         "go_feltnavn": GO_FELTNAVN,
@@ -114,7 +119,7 @@ def noegle_raekker(brugere: list[Systembruger]) -> list[dict[str, str]]:
         "noegletype": "az",
         "status": s.status,
         "kommentar": s.kommentar,
-    } for s in brugere]
+    } for s in brugere if s.status == KLAR]
 
 
 KOLONNER = ["status", "go_vaerdi", "az", "navn", "aktiv", "slutdato", "filer", "kommentar"]

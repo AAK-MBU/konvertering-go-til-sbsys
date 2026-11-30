@@ -259,6 +259,8 @@ def test_systembrugere_klar_naar_az_findes_i_brugerlisten(tmp_path):
     assert (ny.status, ny.navn) == ("uafklaret", "Ny Person")
 
     raekker = sy.noegle_raekker(list(brugere.values()))
+    assert {r["status"] for r in raekker} == {"klar"}, "uafklarede kommer ikke i tabellen"
+    assert len(raekker) == 3
     assert {r["liste"] for r in raekker} == {"systembruger"}
     assert {r["vaerdiliste_external_key"] for r in raekker} == {"systembruger"}
     assert {r["go_feltnavn"] for r in raekker} == {"Sagsbehandler"}
