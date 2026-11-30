@@ -449,3 +449,15 @@ def test_udvalg_uden_variabler_giver_tom_liste_ikke_uerstattet_tekst(monkeypatch
         Path("sql/997_udvalg_kilde.sql").read_text(encoding="utf-8"), [])
     assert not mangler
     assert "N'' + N',' + N'PPR-X'" in sql
+
+
+def test_go_kopi_tager_alle_syv_tabeller_og_overskriver_ikke_som_standard():
+    from pathlib import Path
+    sql = Path("sql/996_go_kopi.sql").read_text(encoding="utf-8")
+    for tabel in ("Cases", "Contacts", "Documents", "DocumentSHA",
+                  "Foranstaltningsdata", "GOWorkflows", "JournalNotes"):
+        assert f"SELECT * INTO go_kopi.{tabel}" in sql
+        assert f"FROM GOStaging.dbo.{tabel};" in sql
+    assert "N'$(GENTAG|nej)' <> N'ja'" in sql
+    sql_ud, mangler = erstat_variabler(sql, [])
+    assert not mangler and "N'nej' <> N'ja'" in sql_ud
