@@ -216,3 +216,52 @@ def test_aa_stavning_og_en_stavefejl_giver_flest_faelles_navne():
     r = reg.klassificer("Ane Bodill Håstrup Dahl")
     assert (r.foreslaaet_az, r.status) == ("az00001", sb.FORSLAG), r.begrundelse
     assert reg.klassificer("Ane Bodil Håstrup Dahl").status == sb.AUTO
+
+
+# --- systembrugere (30-11-2026) --------------------------------------------
+
+def test_systembrugere_klar_naar_az_findes_i_brugerlisten(tmp_path):
+    import openpyxl
+
+    from konvertering import systembrugere as sy
+    from konvertering.sagsbehandlere import Person
+
+    def fil(navn, raekker):
+        bog = openpyxl.Workbook()
+        for r in raekker:
+            bog.active.append([r])
+        sti = tmp_path / navn
+        bog.save(sti)
+        return sti
+
+    bor = fil("bor.xlsx", ["Sagsbehandler", "Anne Hansen (az11111)", "Bo Berg(AZ22222)",
+                           "Ny Person (az99999)"])
+    emn = fil("emn.xlsx", ["Anne Hansen (az11111)", "Carl Dam (az33333)"])
+    personer = {
+        "az11111": Person("az11111", navne={"Anne Hansen"}, seneste_navn="Anne Hansen",
+                          aktiv=True, aaben=True),
+        "az22222": Person("az22222", navne={"Bo Bergsen"}, seneste_navn="Bo Bergsen",
+                          aktiv=True, aaben=True),
+        "az33333": Person("az33333", navne={"Carl Dam"}, seneste_navn="Carl Dam"),
+    }
+    lister = {"bor.xlsx": sy.laes_liste(bor), "emn.xlsx": sy.laes_liste(emn)}
+    assert lister["bor.xlsx"][0] == "Anne Hansen (az11111)", "overskriften springes over"
+    brugere = {b.go_vaerdi: b for b in sy.byg(lister, personer)}
+    assert len(brugere) == 4, "samme værdi i begge filer er én række"
+    assert brugere["Anne Hansen (az11111)"].filer == ["bor.xlsx", "emn.xlsx"]
+    assert (brugere["Anne Hansen (az11111)"].status, brugere["Anne Hansen (az11111)"].kommentar
+            ) == ("klar", "")
+    bo = brugere["Bo Berg(AZ22222)"]
+    assert (bo.status, bo.az, bo.navn) == ("klar", "az22222", "Bo Bergsen")
+    assert "afviger" in bo.kommentar
+    assert "Ikke aktiv" in brugere["Carl Dam (az33333)"].kommentar
+    ny = brugere["Ny Person (az99999)"]
+    assert (ny.status, ny.navn) == ("uafklaret", "Ny Person")
+
+    raekker = sy.noegle_raekker(list(brugere.values()))
+    assert {r["liste"] for r in raekker} == {"systembruger"}
+    assert {r["vaerdiliste_external_key"] for r in raekker} == {"systembruger"}
+    assert {r["go_feltnavn"] for r in raekker} == {"Sagsbehandler"}
+
+    ud = sy.skriv(list(brugere.values()), tmp_path / "ud.xlsx")
+    assert openpyxl.load_workbook(ud).active.max_row == 5

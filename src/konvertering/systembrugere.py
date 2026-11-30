@@ -1,0 +1,149 @@
+"""Systembrugere: de sagsbehandlere der skal være BRUGERE i SBSYS (30-11-2026).
+
+Noget andet end LIS' sagsbehandler-værdiliste (``sagsbehandlere.py``, liste
+``sagsbehandler``). Kilden er lister over sagsbehandlerne på de åbne
+borger- og emnesager, én værdi pr. række, altid "Navn (azxxxxx)" — med eller
+uden mellemrum før parentesen.
+
+Hver værdi tjekkes mod LIS' brugerliste:
+
+* AZ-identen findes i brugerlisten  -> klar
+* ellers (eller ingen AZ i værdien) -> uafklaret
+
+Navnet tages fra brugerlisten når personen findes der (det seneste navn),
+ellers fra værdien selv. En afvigelse mellem de to, og en bruger der ikke
+længere er aktiv, står som kommentar — status ændres ikke af det.
+
+PERSONDATA: intet navn og ingen AZ-ident i terminalen. Kun antal. Excel-filen
+skrives aldrig i repoet.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .sagsbehandlere import Person, _tekst, find_az, norm
+
+LISTE = "systembruger"
+VAERDILISTE_NOEGLE = "systembruger"
+GO_FELTNAVN = "Sagsbehandler"
+KLAR, UAFKLARET = "klar", "uafklaret"
+
+_AZ_I_PARENTES = re.compile(r"\(?\s*az[a-z0-9]{5}\s*\)?", re.IGNORECASE)
+
+
+@dataclass
+class Systembruger:
+    go_vaerdi: str
+    filer: list[str] = field(default_factory=list)
+    az: str = ""
+    navn: str = ""
+    status: str = UAFKLARET
+    kommentar: str = ""
+    aktiv: str = ""
+    slutdato: str = ""
+
+
+def navn_uden_az(vaerdi: str) -> str:
+    """"Navn (az12345)" / "Navn(az12345)" -> "Navn"."""
+    return re.sub(r"\s+", " ", _AZ_I_PARENTES.sub(" ", vaerdi)).strip()
+
+
+def laes_liste(sti: Path) -> list[str]:
+    """Første fane, første kolonne, alle ikke-tomme celler. En første række
+    uden AZ-ident (en overskrift) springes over."""
+    import openpyxl
+
+    bog = openpyxl.load_workbook(sti, read_only=True, data_only=True)
+    try:
+        ud: list[str] = []
+        for nr, r in enumerate(bog.worksheets[0].iter_rows(values_only=True)):
+            v = _tekst(r[0]) if r else ""
+            if not v or (nr == 0 and not find_az(v)):
+                continue
+            ud.append(v)
+        return ud
+    finally:
+        bog.close()
+
+
+def byg(lister: dict[str, list[str]], personer: dict[str, Person]) -> list[Systembruger]:
+    """Én række pr. forskellig værdi på tværs af filerne."""
+    pr_vaerdi: dict[str, Systembruger] = {}
+    for fil, vaerdier in lister.items():
+        for v in vaerdier:
+            s = pr_vaerdi.setdefault(v, Systembruger(v))
+            if fil not in s.filer:
+                s.filer.append(fil)
+    for s in pr_vaerdi.values():
+        s.az = find_az(s.go_vaerdi) or ""
+        go_navn = navn_uden_az(s.go_vaerdi)
+        p = personer.get(s.az) if s.az else None
+        if not s.az:
+            s.navn, s.kommentar = go_navn, "Ingen AZ-ident i værdien"
+            continue
+        if p is None:
+            s.navn, s.kommentar = go_navn, "AZ-identen findes ikke i LIS' brugerliste"
+            continue
+        s.status = KLAR
+        s.navn = p.seneste_navn or go_navn
+        s.aktiv = "ja" if p.aktiv else "nej"
+        s.slutdato = f"{p.slutdato:%d-%m-%Y}" if p.slutdato else ""
+        noter = []
+        if go_navn and norm(go_navn) not in {norm(n) for n in p.navne}:
+            noter.append("Navnet i listen afviger fra brugerlisten")
+        if not p.aktiv:
+            noter.append("Ikke aktiv i brugerlisten"
+                         + (f" (slut {s.slutdato})" if s.slutdato else ""))
+        s.kommentar = ". ".join(noter)
+    return sorted(pr_vaerdi.values(), key=lambda s: (s.status != UAFKLARET, s.navn.casefold()))
+
+
+def noegle_raekker(brugere: list[Systembruger]) -> list[dict[str, str]]:
+    """Rækker til map.vaerdilistemulighed (samme kolonner som de øvrige lister)."""
+    return [{
+        "liste": LISTE,
+        "go_feltnavn": GO_FELTNAVN,
+        "go_feltvaerdi": s.go_vaerdi,
+        "vaerdiliste_external_key": VAERDILISTE_NOEGLE,
+        "vaerdimulighed_external_key": s.az,
+        "vaerdimulighed_navn": s.navn,
+        "noegletype": "az",
+        "status": s.status,
+        "kommentar": s.kommentar,
+    } for s in brugere]
+
+
+KOLONNER = ["status", "go_vaerdi", "az", "navn", "aktiv", "slutdato", "filer", "kommentar"]
+
+
+def skriv(brugere: list[Systembruger], sti: Path) -> Path:
+    import openpyxl
+    from openpyxl.styles import Font
+
+    bog = openpyxl.Workbook()
+    ark = bog.active
+    ark.title = "systembrugere"
+    ark.append(KOLONNER)
+    for s in brugere:
+        ark.append([s.status, s.go_vaerdi, s.az, s.navn, s.aktiv, s.slutdato,
+                    ", ".join(s.filer), s.kommentar])
+    for c in ark[1]:
+        c.font = Font(bold=True)
+    for i, b in enumerate([11, 40, 11, 35, 7, 11, 45, 55], start=1):
+        ark.column_dimensions[openpyxl.utils.get_column_letter(i)].width = b
+    ark.freeze_panes = "A2"
+    ark.auto_filter.ref = ark.dimensions
+    bog.save(sti)
+    return sti
+
+
+def opsummering(brugere: list[Systembruger]) -> Counter:
+    c: Counter = Counter(s.status for s in brugere)
+    c["ikke aktiv"] = sum(1 for s in brugere if s.status == KLAR and s.aktiv == "nej")
+    c["navn afviger"] = sum(1 for s in brugere if "afviger" in s.kommentar)
+    c["ingen AZ"] = sum(1 for s in brugere if not s.az)
+    return c

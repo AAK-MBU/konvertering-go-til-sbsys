@@ -522,6 +522,20 @@ def _parser() -> argparse.ArgumentParser:
              "(map.vaerdilistemulighed): GO-stavemåde -> AZ-ident")
     v_sbg.add_argument("fil", type=Path, help="Det gennemgåede sagsbehandlere-gennemsyn.xlsx")
 
+    v_sys = v_under.add_parser(
+        "systembrugere",
+        help="Sagsbehandlerne der skal være BRUGERE i SBSYS: tjek mod LIS' brugerliste")
+    v_sys.add_argument("filer", type=Path, nargs="+",
+                       help="Lister med 'Navn (azxxxxx)' i første kolonne")
+    v_sys.add_argument("--brugerliste", type=Path, required=True,
+                       help="LIS' brugerhistorik (IDENT, NAVN, STARTDATO, SLUTDATO, AKTIV)")
+    v_sys.add_argument("--ud", type=Path, default=None,
+                       help="Mappe til Excel-filen. Standard: den første listes mappe. "
+                            "Aldrig i repoet (persondata)")
+    v_sys.add_argument("--overskriv", action="store_true")
+    v_sys.add_argument("--gem-db", action="store_true",
+                       help="Gem også i map.vaerdilistemulighed (liste 'systembruger', erstattes)")
+
     spec = under.add_parser(
         "spec", help="Læs SBSYS' egen OpenAPI-beskrivelse — stier, felter, nøglekandidater")
     spec.add_argument("hvad", choices=["stier", "noegle", "felt", "model", "soegning", "gem"],
@@ -565,6 +579,8 @@ def main(argv: list[str] | None = None) -> int:
             return _vaerdier_sagsbehandlere(args)
         if args.vaerdier_kommando == "sagsbehandlere-gem":
             return _vaerdier_sagsbehandlere_gem(args)
+        if args.vaerdier_kommando == "systembrugere":
+            return _vaerdier_systembrugere(args)
         return _vaerdier_saml(args)
 
     try:
@@ -880,6 +896,55 @@ def _hent_sbsys_lister(lister: list[str]) -> dict[str, object]:
     finally:
         kontekst.klient.luk()
     return ud
+
+
+def _vaerdier_systembrugere(args: argparse.Namespace) -> int:
+    """Persondata: kun ANTAL i terminalen. Navne og AZ-identer kun i Excel-filen."""
+    from . import sagsbehandlere as sb
+    from . import systembrugere as sy
+    from . import vaerdimapning as vm
+
+    for sti in (*args.filer, args.brugerliste):
+        if not sti.exists():
+            print(f"Findes ikke: {sti}", file=sys.stderr)
+            return 2
+    mappe = (args.ud or args.filer[0].parent).resolve()
+    repo = SQL_MAPPE.parent.resolve()
+    if mappe == repo or repo in mappe.parents:
+        print(f"Filen indeholder navne og må ikke ligge i repoet ({repo}). "
+              f"Brug --ud til en mappe udenfor.", file=sys.stderr)
+        return 2
+    ud = mappe / "systembrugere-gennemsyn.xlsx"
+    if ud.exists() and not args.overskriv:
+        print(f"{ud} findes allerede. Intet er overskrevet. Brug --overskriv.",
+              file=sys.stderr)
+        return 1
+    try:
+        personer = sb.laes_brugerliste(args.brugerliste)
+        lister = {f.name: sy.laes_liste(f) for f in args.filer}
+    except ValueError as e:
+        print(f"Intet skrevet. {e}", file=sys.stderr)
+        return 1
+    for navn, vaerdier in lister.items():
+        print(f"  {navn}: {len(vaerdier)} rækker")
+    brugere = sy.byg(lister, personer)
+    sy.skriv(brugere, ud)
+    c = sy.opsummering(brugere)
+    print(f"\n  {len(brugere)} forskellige sagsbehandlere:  klar {c[sy.KLAR]}   "
+          f"uafklaret {c[sy.UAFKLARET]}")
+    print(f"  heraf: ikke aktiv i brugerlisten {c['ikke aktiv']}, navn afviger "
+          f"{c['navn afviger']}, ingen AZ i værdien {c['ingen AZ']}")
+    print(f"  skrevet: {ud}")
+    if args.gem_db:
+        db = Database(Settings.fra_environment().db)
+        try:
+            antal = vm.gem_i_db(db, sy.noegle_raekker(brugere),
+                                ", ".join(lister)[:400], lister=[sy.LISTE])
+        finally:
+            db.luk()
+        print(f"  gemt i db:  map.vaerdilistemulighed (liste '{sy.LISTE}', {antal} rækker, "
+              f"erstattet)")
+    return 0
 
 
 def _vaerdier_sagsbehandlere_gem(args: argparse.Namespace) -> int:
