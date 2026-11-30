@@ -42,7 +42,7 @@ LISTE = "sagsbehandler"
 FANE = "Sagsbehandler"
 BRUGER_KOLONNER = ("IDENT", "NAVN", "STARTDATO", "SLUTDATO", "AKTIV")
 
-_AZ = re.compile(r"(?<![a-z0-9])(az[a-z0-9]{5})(?![a-z0-9])", re.IGNORECASE)
+_AZ = re.compile(r"(?<![a-z0-9])(az[a-z0-9]{5,6})(?![a-z0-9])", re.IGNORECASE)
 _JA = {"1", "ja", "j", "true", "sand", "x", "aktiv", "yes", "y"}
 STAVEFEJL_GRAENSE = 0.88
 MAKS_KANDIDATER = 5

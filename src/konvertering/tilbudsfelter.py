@@ -54,8 +54,8 @@ VAERDI_LISTE = "tilbudsfeltvaerdi"
 # eller i afvisningsrapporten.
 PERSONKOLONNER = frozenset({"Sagsbehandler", "IndstilletAf"})
 
-_AZ_I_PARENTES = re.compile(r"\((az[a-z0-9]{5})\)", re.IGNORECASE)
-_AZ_ALENE = re.compile(r"az[a-z0-9]{5}", re.IGNORECASE)
+_AZ_I_PARENTES = re.compile(r"\((az[a-z0-9]{5,6})\)", re.IGNORECASE)
+_AZ_ALENE = re.compile(r"az[a-z0-9]{5,6}", re.IGNORECASE)
 
 
 @dataclass(frozen=True)

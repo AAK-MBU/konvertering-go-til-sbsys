@@ -32,7 +32,7 @@ VAERDILISTE_NOEGLE = "systembruger"
 GO_FELTNAVN = "Sagsbehandler"
 KLAR, UAFKLARET = "klar", "uafklaret"
 
-_AZ_I_PARENTES = re.compile(r"\(?\s*az[a-z0-9]{5}\s*\)?", re.IGNORECASE)
+_AZ_I_PARENTES = re.compile(r"\(?\s*(?<![a-z0-9])az[a-z0-9]{5,6}(?![a-z0-9])\s*\)?", re.IGNORECASE)
 
 
 @dataclass

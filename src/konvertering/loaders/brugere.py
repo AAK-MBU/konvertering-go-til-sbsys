@@ -6,8 +6,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-# Samme mønster som sagsbehandler-rensningen: "az" + 5 tegn, som eget ord.
-_AZ = re.compile(r"(?<![a-z0-9])(az[a-z0-9]{5})(?![a-z0-9])", re.I)
+# Samme mønster som sagsbehandler-rensningen: "az" + 5 eller 6 tegn (begge
+# længder findes, 30-11-2026), som eget ord.
+_AZ = re.compile(r"(?<![a-z0-9])(az[a-z0-9]{5,6})(?![a-z0-9])", re.I)
 
 
 def find_az(vaerdi: str | None) -> str | None:

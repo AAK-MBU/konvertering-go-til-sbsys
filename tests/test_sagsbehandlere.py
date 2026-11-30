@@ -265,3 +265,19 @@ def test_systembrugere_klar_naar_az_findes_i_brugerlisten(tmp_path):
 
     ud = sy.skriv(list(brugere.values()), tmp_path / "ud.xlsx")
     assert openpyxl.load_workbook(ud).active.max_row == 5
+
+
+@pytest.mark.parametrize("vaerdi, az", [
+    ("Anne Hansen (az12345)", "az12345"),
+    ("Anne Hansen (AZ123456)", "az123456"),      # 8 tegn findes også (30-11-2026)
+    ("Anne Hansen(az1a2b3c)", "az1a2b3c"),
+    ("az1234567", None),                          # 9 tegn er ikke en AZ-ident
+])
+def test_az_ident_er_7_eller_8_tegn(vaerdi, az):
+    from konvertering import systembrugere as sy
+    from konvertering.loaders.brugere import find_az as find_az_loader
+    from konvertering.sagsbehandlere import find_az
+    assert find_az(vaerdi) == az
+    assert find_az_loader(vaerdi) == az
+    if az:
+        assert sy.navn_uden_az(vaerdi) == "Anne Hansen"
