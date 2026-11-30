@@ -160,6 +160,14 @@ def test_noegletyper_som_i_konverterings_pdfen():
     assert type_ == vm.KONVERTERING and noegle.startswith("konvertering_")
 
 
+def test_klassetrin_noeglen_er_klassetrinnet():
+    assert vm.mulighed_noegle("klassetrin", "0") == ("0", vm.KLASSETRIN)
+    assert vm.mulighed_noegle("klassetrin", "10") == ("10", vm.KLASSETRIN)
+    assert vm.mulighed_noegle("klassetrin", "07") == ("7", vm.KLASSETRIN)
+    assert vm.mulighed_noegle("klassetrin", "Ungdomsuddannelse")[1] == vm.KONVERTERING
+    assert vm.mulighed_noegle("institution", "5")[1] == vm.KONVERTERING
+
+
 def test_konvertering_noegle_er_den_samme_hver_gang():
     # Fast værdi: ændrer den sig, er alle tidligere genererede nøgler ugyldige.
     assert vm.konvertering_noegle("institution", "Markblomsten") == \

@@ -449,6 +449,8 @@ def laes_kommunekoder(sti: Path = KOMMUNEKODER) -> dict[str, str]:
 _INSTNR = re.compile(r"\[instnr\s*(\d+)\]\s*$", re.IGNORECASE)
 
 LISID, INSTNR, KOMMUNEKODE, KONVERTERING = "lisid", "instnr", "kommunekode", "konvertering"
+KLASSETRIN = "klassetrin"
+_KLASSETRIN = re.compile(r"\d{1,2}")
 
 
 def konvertering_noegle(liste: str, navn: str) -> str:
@@ -462,7 +464,9 @@ def mulighed_noegle(liste: str, navn: str,
     """(VaerdiMulighedExternalKey, nøgletype) for et endeligt navn.
 
     "Navn [N]" -> lisid_N; "Navn [instnr N]" -> instreg_instnr_N;
-    kommune -> kommunekoden (tom hvis ukendt); alt andet -> konvertering_<uuid5>.
+    kommune -> kommunekoden (tom hvis ukendt); klassetrin "0".."10" -> selve
+    klassetrinnet (LIS 30-11-2026; prods liste 26 er netop "0".."10");
+    alt andet -> konvertering_<uuid5>.
     """
     if m := _INSTNR.search(navn):
         return f"instreg_instnr_{m.group(1)}", INSTNR
@@ -472,6 +476,8 @@ def mulighed_noegle(liste: str, navn: str,
         kode = (kommunekoder or {}).get(_norm(navn))
         if kode:
             return kode, KOMMUNEKODE
+    if liste == "klassetrin" and _KLASSETRIN.fullmatch(navn.strip()):
+        return str(int(navn.strip())), KLASSETRIN
     return konvertering_noegle(liste, navn), KONVERTERING
 
 

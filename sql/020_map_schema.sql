@@ -83,7 +83,7 @@ CREATE TABLE map.vaerdilistemulighed (
     vaerdiliste_external_key     VARCHAR(100)   NOT NULL,
     vaerdimulighed_external_key  VARCHAR(100)   NOT NULL,
     vaerdimulighed_navn          NVARCHAR(400)  NOT NULL,
-    noegletype                   VARCHAR(20)    NOT NULL,   -- lisid | instnr | kommunekode | konvertering
+    noegletype                   VARCHAR(20)    NOT NULL,   -- lisid | instnr | kommunekode | klassetrin | konvertering
     status                       VARCHAR(20)    NOT NULL,
     kommentar                    NVARCHAR(1000) NULL,
     kilde                        NVARCHAR(400)  NULL,       -- gennemsynsfilen
