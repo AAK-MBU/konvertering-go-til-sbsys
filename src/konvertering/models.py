@@ -69,6 +69,9 @@ class Sag(KanoniskObjekt):
     primaer_part_noegle: str | None = None
     # Uden part sendes sagen uden part (emnesager); ellers afvises den.
     part_valgfri: bool = False
+    # ELM (30-11-2026): ingen sag oprettes — barnets eksisterende digitale
+    # mappe på denne institution findes i stedet. None = ikke en ELM-række.
+    elm_institution: str | None = None
 
     @property
     def objekttype(self) -> Objekttype:
@@ -142,6 +145,9 @@ class Dokument(KanoniskObjekt):
     # Kun kladder: GO's oprettelse som tekst i Beskrivelse, fordi en kladde
     # ikke kan bære dato, opretter eller behandler (26-11-2026).
     beskrivelse: str | None = None
+    # ELM (30-11-2026): GO-sagens navn = undermappen, der afgør delforløbet i
+    # barnets digitale mappe. None = ikke et ELM-dokument.
+    elm_undermappe: str | None = None
     fil_sti: str | None = None
     fil_navn: str | None = None
     fil_stoerrelse: int | None = None

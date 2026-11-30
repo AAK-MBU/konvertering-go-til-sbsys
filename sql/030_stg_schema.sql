@@ -190,6 +190,10 @@ GO
    Stil 121 giver altid 'aaaa-mm-dd tt:mm:ss.fff' (fast laengde). */
 CREATE OR ALTER VIEW stg.v_dokumenter_til_indlaesning AS
 SELECT d.*, sm.sbsys_id AS sbsys_sag_id,
+       /* ELM (30-11-2026): sagen er barnets digitale mappe, og GO-sagens
+          navn er undermappen, der afgoer delforloebet. */
+       s.organisering_go AS sag_organisering,
+       s.titel           AS sag_undermappe,
        CAST(d.sag_noegle
             + '|' + CONVERT(CHAR(23), ISNULL(d.dokument_dato, '19000101'), 121)
             + '|' + CONVERT(CHAR(23), ISNULL(d.registreret,   '19000101'), 121)
@@ -199,6 +203,8 @@ JOIN   konv.id_map sm                       -- sagen SKAL være indlæst først
        ON  sm.objekt_type = 'sag'
        AND sm.kilde_noegle = d.sag_noegle
        AND sm.status = 'loaded'
+LEFT   JOIN stg.sag s
+       ON  s.kilde_noegle = d.sag_noegle
 LEFT   JOIN konv.id_map dm
        ON  dm.objekt_type = 'dokument'
        AND dm.kilde_noegle = d.kilde_noegle

@@ -252,7 +252,7 @@ def test_kladde_faar_sin_egen_krop():
 
     from konvertering.loaders import dokument
 
-    kilde = inspect.getsource(dokument.DokumentLoader.payload)
+    kilde = inspect.getsource(dokument.DokumentLoader._payload)
     assert "er_kladde" in kilde
     assert '"kladde"' in kilde, "kladden bruger feltkortet 'kladde', ikke 'dokument'"
 

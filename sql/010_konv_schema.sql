@@ -46,7 +46,11 @@ USING (VALUES
        fra NC og vores egen afstemning kan laegges op ad hinanden
        omraade for omraade. */
     ('borgersager',         N'Borgersager',                             90, '05-06'),
-    ('emnesager',           N'Emnesager',                               95, '05-06')
+    ('emnesager',           N'Emnesager',                               95, '05-06'),
+    /* 30-11-2026: ELM skaber ingen sager. Dokumenterne laegges i barnets
+       EKSISTERENDE digitale mappe, saa alle ELM-raekker koeres i én boelge.
+       De seks ELM-boelger ovenfor bruges kun, hvis boelge_enhed udfyldes. */
+    ('digitale-mapper',     N'Digitale mapper (dokumenter til eksisterende mapper)', 100, NULL)
 ) AS s (boelge, navn, raekkefoelge, planlagt_uge)
 ON t.boelge = s.boelge
 WHEN NOT MATCHED THEN

@@ -21,11 +21,19 @@ from datetime import datetime
 from typing import Any
 
 from ..files import FILSTATUS_OK
-from ..hashing import kort_noegle
+from ..hashing import kort_noegle, maskér
 from ..models import Dokument, Objekttype, Retning
-from ..sbsys.errors import FilFejl, PermanentFejl, ValideringsFejl
+from ..sbsys.errors import (
+    CertifikatFejl,
+    FilFejl,
+    ForbigaaendeFejl,
+    PermanentFejl,
+    VaertsnavnFejl,
+    ValideringsFejl,
+)
 from .base import Loader, boelge_filter
 from .brugere import BrugerOpslag, find_az
+from .elm import ELM, DigitalMapper
 from .sag import TVUNGEN_SAGSBEHANDLER
 
 log = logging.getLogger(__name__)
@@ -69,6 +77,7 @@ class DokumentLoader(Loader[Dokument]):
         super().__init__(k)
         self._brugere = BrugerOpslag(k)
         self._tvungen_advaret = False
+        self._mapper = DigitalMapper(k)
 
     def hent_arbejde(self, graense: int | None = None) -> Iterable[dict[str, Any]]:
         filter_sql, params = boelge_filter(self.k.boelge)
@@ -102,6 +111,9 @@ class DokumentLoader(Loader[Dokument]):
             fil_stoerrelse=raekke.get("fil_stoerrelse"),
             fil_sha256=raekke.get("fil_sha256"),
             mime=raekke.get("mime"),
+            elm_undermappe=((raekke.get("sag_undermappe") or "").strip()
+                            if (raekke.get("sag_organisering") or "").strip().upper() == ELM
+                            else None),
         )
 
     def _forfatter(self, raekke: dict[str, Any]) -> str | None:
@@ -139,6 +151,20 @@ class DokumentLoader(Loader[Dokument]):
         return str(bruger_id)
 
     def payload(self, objekt: Dokument) -> dict[str, Any]:
+        krop = self._payload(objekt)
+        if objekt.elm_undermappe is not None:
+            # ELM: det rigtige delforløb i barnets digitale mappe (kun læsning).
+            # Står i payloaden, så --vis-payload viser det, og send() tager
+            # det ud igen.
+            sag_id = self.k.idmap.sbsys_id(Objekttype.SAG, objekt.sag_noegle)
+            if not sag_id:
+                raise ValideringsFejl("Den digitale mappe er ikke fundet endnu",
+                                      regel="dm_ikke_fundet", felt="sag")
+            krop[DELFORLOEB] = self._mapper.delforloeb_id(
+                int(sag_id), objekt.elm_undermappe, self.k.kodelister)
+        return krop
+
+    def _payload(self, objekt: Dokument) -> dict[str, Any]:
         if objekt.er_kladde:
             # GO's Journaliseret = 0. Et dokument paa en sag i SBSYS er
             # enten journaliseret eller en kladde, og journalisering er
@@ -176,6 +202,26 @@ class DokumentLoader(Loader[Dokument]):
             },
         )
 
+    def _tilknyt_kladde(self, objekt: Dokument, delforloeb: int, registrering_id: Any) -> None:
+        """En kladde oprettes på sagen og knyttes BAGEFTER til delforløbet
+        (POST /api/delforloeb/{id}/kladde). Fejler det, afvises kladden ikke —
+        den findes i mappen — men det står som advarsel i konv.afvist."""
+        op = self.k.endpoints.operation("tilknyt_kladde_delforloeb", delforloeb_id=delforloeb)
+        try:
+            self.k.klient.kald(op.metode, op.sti, operation="tilknyt_kladde_delforloeb",
+                               json={"KladdeRegistreringId": int(registrering_id)},
+                               forventede_status=op.forventede_status,
+                               kontekst={"objekt_type": "dokument",
+                                         "kilde_noegle": objekt.kilde_noegle})
+        except (VaertsnavnFejl, CertifikatFejl):
+            raise
+        except (PermanentFejl, ForbigaaendeFejl) as fejl:
+            log.warning("Kladde %s oprettet, men ikke knyttet til delforløbet: %s",
+                        kort_noegle(objekt.kilde_noegle), maskér(str(fejl)))
+            self._afvis(objekt.kilde_noegle, "kladde_uden_delforloeb", "advarsel",
+                        f"Kladden er oprettet i mappen, men ikke knyttet til delforløb "
+                        f"{delforloeb}: {maskér(str(fejl))}", felt="delforloeb")
+
     def send(self, objekt: Dokument, payload: dict[str, Any]) -> tuple[str, str | None]:
         sbsys_sag_id = self.k.idmap.sbsys_id(Objekttype.SAG, objekt.sag_noegle)
         if not sbsys_sag_id:
@@ -199,9 +245,15 @@ class DokumentLoader(Loader[Dokument]):
         # står en tom dokumentskal tilbage i SBSYS, fordi uploaden fejlede
         # efter metadata var oprettet.
         indhold = self.k.filer.laes(resultat.sti)
-        metadata = {"SagID": sbsys_sag_id, **payload}
-        navn = "opret_kladde" if objekt.er_kladde else "journaliser"
-        op = self.k.endpoints.operation(navn)
+        delforloeb = payload.get(DELFORLOEB)
+        metadata = {"SagID": sbsys_sag_id, **{k: v for k, v in payload.items() if k != DELFORLOEB}}
+        if objekt.er_kladde:
+            navn, op = "opret_kladde", self.k.endpoints.operation("opret_kladde")
+        elif delforloeb is not None:
+            navn = "journaliser_delforloeb"
+            op = self.k.endpoints.operation(navn, delforloeb_id=delforloeb)
+        else:
+            navn, op = "journaliser", self.k.endpoints.operation("journaliser")
         svar = self.k.klient.kald(
             op.metode, op.sti, operation=navn,
             filer={"file": (objekt.fil_navn or resultat.sti.name, indhold,
@@ -236,11 +288,17 @@ class DokumentLoader(Loader[Dokument]):
         # arten skrives med i sbsys_nummer — ellers kan den der rydder op
         # ikke se hvilket kald der sletter hvad. Det andet id kommer med,
         # fordi den endelige sletning af et dokument tager DokumentID.
+        if objekt.er_kladde and delforloeb is not None:
+            self._tilknyt_kladde(objekt, delforloeb, dokument_id)
         if objekt.er_kladde:
             beskrivelse = _beskriv("kladde", "KladdeID", krop.get("KladdeID"))
         else:
             beskrivelse = _beskriv("journaliseret", "DokumentID", krop.get("DokumentID"))
         return str(dokument_id), beskrivelse
+
+
+# ELM: delforløbets id. Kun i payloaden og hashen; send() bruger det i stien.
+DELFORLOEB = "_delforloeb"
 
 
 def _beskriv(art: str, felt: str, vaerdi: Any) -> str:

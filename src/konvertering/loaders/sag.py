@@ -18,6 +18,7 @@ from ..sbsys.errors import (
 )
 from .base import Loader, boelge_filter
 from .brugere import BrugerOpslag
+from .elm import ELM, DigitalMapper
 
 TOM_AFDELING = "<tom>"
 # Tvinger ÉN sagsbehandler (AZ-ident) på alle sager. Kun til test: PPR-sager
@@ -112,6 +113,7 @@ class SagLoader(Loader[Sag]):
         self._part_nummer: dict[str, tuple[str, bool]] = {}
         self._brugere = BrugerOpslag(k)
         self._tvungen_advaret = False
+        self._mapper = DigitalMapper(k)
 
     def hent_arbejde(self, graense: int | None = None) -> Iterable[dict[str, Any]]:
         # Sideopdelt efter nøgle, ikke streamet: loaderen skriver til
@@ -125,6 +127,8 @@ class SagLoader(Loader[Sag]):
         )
 
     def byg(self, raekke: dict[str, Any]) -> Sag:
+        if organisering(raekke) == ELM:
+            return self._byg_elm(raekke)
         m = self.k.kodelister
         return Sag(
             kilde_noegle=str(raekke["kilde_noegle"]),
@@ -155,6 +159,38 @@ class SagLoader(Loader[Sag]):
             part_valgfri=organisering(raekke) in PART_VALGFRI,
         )
 
+    def _byg_elm(self, raekke: dict[str, Any]) -> Sag:
+        """ELM-rækken bliver ingen sag. Kun det der skal til for at finde
+        barnets digitale mappe: CPR'et og institutionen (30-11-2026)."""
+        import json as _json
+
+        try:
+            raa = _json.loads(raekke.get("raa_json") or "{}")
+        except ValueError:
+            raa = {}
+        return Sag(
+            kilde_noegle=str(raekke["kilde_noegle"]),
+            titel=(raekke.get("titel") or "").strip() or "Uden titel",
+            go_sagsnummer=raekke.get("go_sagsnummer"),
+            primaer_part_noegle=raekke.get("primaer_part_noegle"),
+            elm_institution=(str(raa.get("Institutionsnavn") or "").strip()),
+        )
+
+    def _elm_payload(self, objekt: Sag) -> dict[str, Any]:
+        """Find mappen (kun læsning). Payloaden viser hvilken mappe der blev
+        fundet — ingen CPR, intet sendes."""
+        if not objekt.primaer_part_noegle:
+            raise ValideringsFejl("ELM-rækken har intet CPR - mappen kan ikke findes",
+                                  regel="mangler_part", felt="primaer_part_noegle")
+        raekke = self.k.db.hent_en(
+            "SELECT cpr FROM stg.part WHERE kilde_noegle = ?", objekt.primaer_part_noegle)
+        cpr = ((raekke or {}).get("cpr") or "").strip()
+        if not cpr:
+            raise ValideringsFejl("ELM-rækkens CPR findes ikke i stg.part",
+                                  regel="ukendt_part", felt="primaer_part_noegle")
+        mappe = self._mapper.find(_formatér_nummer(cpr, False), objekt.elm_institution)
+        return {DIGITAL_MAPPE: mappe}
+
     def payload(self, objekt: Sag) -> dict[str, Any]:
         """Kroppen til POST /api/sag/template — plus det der saettes bagefter.
 
@@ -170,6 +206,8 @@ class SagLoader(Loader[Sag]):
           spoergsmaal A2. De ligger stadig i stg.sag.
         * **beskrivelsen** findes heller ikke paa modellen.
         """
+        if objekt.elm_institution is not None:
+            return self._elm_payload(objekt)
         e = self.k.endpoints
         krop = e.byg_payload(
             "sag",
@@ -215,6 +253,18 @@ class SagLoader(Loader[Sag]):
         return krop
 
     def send(self, objekt: Sag, payload: dict[str, Any]) -> tuple[str, str | None]:
+        if DIGITAL_MAPPE in payload:
+            # ELM: mappen findes allerede. Intet oprettes, intet ændres —
+            # hverken kommentar, status eller sagsbehandler på barnets mappe.
+            mappe = payload[DIGITAL_MAPPE]
+            log.info("ELM %s: barnets digitale mappe er sag %s (%s)",
+                     kort_noegle(objekt.kilde_noegle), mappe["Id"], mappe.get("type"))
+            # sbsys_nummer siger det tydeligt: `konv oprettede` viser alt i
+            # konv.id_map, og ingen må tro at barnets mappe er noget vi har
+            # oprettet og kan rydde op i.
+            nummer = mappe.get("Nummer")
+            return str(mappe["Id"]), ("EKSISTERENDE digital mappe, ikke oprettet"
+                                      + (f": {nummer}" if isinstance(nummer, str) else ""))
         efter = payload.get(EFTER_OPRETTELSE) or {}
         oprettelse = {k: v for k, v in payload.items() if k != EFTER_OPRETTELSE}
 
@@ -528,6 +578,9 @@ class SagLoader(Loader[Sag]):
 # med vilje: SBSYS har ingen felter der starter med en, saa den kan aldrig
 # kollidere med et rigtigt felt — og send() fjerner den foer kaldet.
 EFTER_OPRETTELSE = "_efter_oprettelse"
+
+# ELM: den fundne digitale mappe. Kun i payloaden (og hashen) — der sendes intet.
+DIGITAL_MAPPE = "_digital_mappe"
 
 # Kommentaren paa statusskiftet efter oprettelsen. Ses i sagens statushistorik.
 STATUSKOMMENTAR = "Status overført ved konvertering fra GetOrganized"

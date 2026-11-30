@@ -127,9 +127,9 @@ FROM   stg.sag AS s;
    Institutionsnavn, alt efter hvad sagen handler om. Foerste ikke-tomme
    vinder.
 
-   Kun raekker der FINDES i listen overskriver. En enhed vi ikke kender,
-   bliver NULL for ELM og dukker op i stg.v_boelge_mangler. Det er med
-   vilje: en skole vi ikke kender, maa ikke stiltiende havne i uge 1. */
+   Kun raekker der FINDES i listen overskriver. Alle andre beholder
+   boelgen fra trin 1 — for ELM 'digitale-mapper' (30-11-2026: ELM
+   flytter kun dokumenter til eksisterende mapper, saa én boelge). */
 UPDATE s
 SET    boelge = map.fn_slaa_op('boelge_enhed', k.enhed)
 FROM   stg.sag AS s
@@ -140,8 +140,7 @@ CROSS  APPLY (
         NULLIF(LTRIM(RTRIM(JSON_VALUE(s.raa_json, '$.Institutionsnavn'))), N''),
         s.afdeling_go)
 ) AS k
-WHERE  map.fn_slaa_op('boelge_enhed', k.enhed) IS NOT NULL
-   OR  s.organisering_go = N'ELM';
+WHERE  map.fn_slaa_op('boelge_enhed', k.enhed) IS NOT NULL;
 
 /* Fail-fast: en boelgekode der ikke findes i konv.boelge er en stavefejl
    i kodelisten. Uden det her ville den give nul raekker, nul fejl og en

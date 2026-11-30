@@ -73,6 +73,13 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
     "hent_mig":         Operation("GET",  "/api/bruger/me", (200,)),             # [k]
     # Dokumenter oprettes og uploades i ÉT multipart-kald, ikke to.
     "journaliser":      Operation("POST", "/api/dokument/journaliser", (200, 201)),    # [k]
+    # Digitale mapper (ELM, 30-11-2026): dokumenter i et bestemt delforløb.
+    # Samme multipart-krop som journaliser; kladder knyttes bagefter.
+    "journaliser_delforloeb": Operation(
+        "POST", "/api/dokument/journaliser/{delforloeb_id}", (200, 201)),            # [s]
+    "hent_delforloeb":  Operation("GET",  "/api/sag/{sag_id}/delforloeb", (200,)),      # [v]
+    "tilknyt_kladde_delforloeb": Operation(
+        "POST", "/api/delforloeb/{delforloeb_id}/kladde", (200, 201, 204)),          # [s]
     # Kladder. Et dokument paa en sag i SBSYS er enten journaliseret eller
     # en kladde (GO's Journaliseret = 1/0), og de to former oprettes ad
     # hver sin vej. Stierne er bekraeftet 11-11-2026; kroppens feltnavne
