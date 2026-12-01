@@ -77,6 +77,10 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
     # Samme multipart-krop som journaliser; kladder knyttes bagefter.
     "journaliser_delforloeb": Operation(
         "POST", "/api/dokument/journaliser/{delforloeb_id}", (200, 201)),            # [s]
+    # SBSIP-gatewayen (ANDEN vaert, SBSIP_GATEWAY_URL): henter personen fra
+    # Serviceplatformen og opretter/opdaterer den i SBSYS. 404 = CPR ikke
+    # fundet hos Serviceplatformen, 406 = CPR ikke 10/11 tegn (dok. 01-12-2026).
+    "sbsip_person":     Operation("PUT",  "/resources/person/sbsys", (200,)),          # [s]
     "hent_delforloeb":  Operation("GET",  "/api/sag/{sag_id}/delforloeb", (200,)),      # [v]
     "tilknyt_kladde_delforloeb": Operation(
         "POST", "/api/delforloeb/{delforloeb_id}/kladde", (200, 201, 204)),          # [s]

@@ -193,6 +193,13 @@ class SbsysIndstillinger:
     # vært. Tokenet gælder på tværs — bekræftet 09-11-2026 — så kun adressen
     # er anderledes. Tom = indsatser kan ikke indlæses.
     bu_base_url: str | None = None
+    # SBSYS' core-API (sekundære sagsbehandlere m.m.) — egen vært, samme token.
+    core_base_url: str | None = None
+    # SBSIP-gatewayen: opretter/opdaterer en person i SBSYS ud fra CPR via
+    # Serviceplatformen — det samme som knappen "Opret og tilknyt part".
+    # Samme token (realm sbsip, rolle sbsip-sbsys-gateway, 01-12-2026).
+    # Tom = en person der ikke findes i SBSYS afviser sagen som hidtil.
+    sbsip_gateway_url: str | None = None
     # SBSYS' snitflade kræver en navngiven bruger oven i klienten (password
     # grant). Alt konverteringen opretter, står i SBSYS som udført af den.
     brugernavn: str | None = None
@@ -336,6 +343,9 @@ class Settings:
         sbsys = SbsysIndstillinger(
             base_url=_kraev("SBSYS_BASE_URL").rstrip("/"),
             bu_base_url=_bu_base_url(),
+            core_base_url=(os.environ.get("SBSYS_CORE_BASE_URL") or "").strip().rstrip("/") or None,
+            sbsip_gateway_url=(os.environ.get("SBSIP_GATEWAY_URL") or "").strip().rstrip("/")
+            or None,
             token_url=os.environ.get("SBSYS_TOKEN_URL") or None,
             client_id=os.environ.get("SBSYS_CLIENT_ID") or None,
             client_secret=os.environ.get("SBSYS_CLIENT_SECRET") or None,

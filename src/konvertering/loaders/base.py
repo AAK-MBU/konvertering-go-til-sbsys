@@ -64,6 +64,10 @@ class Kontekst:
     # Klienten mod Børn og Unge-API'et. None når SBSYS_BU_BASE_URL ikke er
     # sat; så afvises indsatser med en besked i stedet for en AttributeError.
     bu_klient: SbsysKlient | None = None
+    # SBSIP-gatewayen (SBSIP_GATEWAY_URL) og core-API'et (SBSYS_CORE_BASE_URL).
+    # None når de ikke er sat.
+    sbsip_klient: SbsysKlient | None = None
+    core_klient: SbsysKlient | None = None
     run_id: int | None = None
     # Udskriv payloaden i dry-run. Til gennemsyn før første rigtige kald.
     vis_payload: bool = False

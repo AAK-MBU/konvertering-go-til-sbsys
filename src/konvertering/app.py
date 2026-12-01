@@ -105,6 +105,16 @@ def byg_kontekst(
             korrelations_praefiks=settings.korrelations_praefiks,
         )
 
+    # SBSIP-gatewayen og core-API'et: samme token, hver sin vært.
+    def _klient_til(vaert: str | None) -> SbsysKlient | None:
+        if not vaert:
+            return None
+        return SbsysKlient(replace(settings.sbsys, base_url=vaert), kald_logger=kald_logger,
+                           korrelations_praefiks=settings.korrelations_praefiks)
+
+    sbsip_klient = _klient_til(settings.sbsys.sbsip_gateway_url)
+    core_klient = _klient_til(settings.sbsys.core_base_url)
+
     endpoints_sti = Path(os.environ["KONV_ENDPOINTS"]) if os.environ.get("KONV_ENDPOINTS") else None
 
     return Kontekst(
@@ -116,6 +126,8 @@ def byg_kontekst(
         kodelister=Kodelister.fra_db(db),
         filer=FilOpslag(settings.filer),
         bu_klient=bu_klient,
+        sbsip_klient=sbsip_klient,
+        core_klient=core_klient,
         run_id=run_id,
         boelge=boelge,
         vis_payload=vis_payload,

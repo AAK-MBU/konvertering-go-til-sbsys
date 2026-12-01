@@ -772,25 +772,89 @@ def test_sagsbehandler_noegle_raekker_kun_afklarede():
     assert {r["status"] for r in raekker} == {"klar"}
 
 
-def test_person_der_ikke_findes_i_sbsys_sendes_med_cpr():
-    """Forsøg 27-11-2026: SBSYS opretter måske personen fra CPR-registret."""
-    from konvertering.loaders.sag import PARTDTO_CPR
-
-    klient = Klient()
+def _uden_person(klient: Klient, fundet_efter_oprettelse: bool = False) -> Klient:
+    """Personsøgningen finder intet (eller først når personen er oprettet)."""
     original = klient.kald
+    oprettet = {"ja": False}
 
     def kald(metode, sti, **kw):
         if sti.endswith("/person/search"):
             klient.log.append({"metode": metode, "sti": sti, **kw})
-            return SimpleNamespace(status=200, krop=[], korrelations_id="k")
+            krop = [{"Id": 99}] if (fundet_efter_oprettelse and oprettet["ja"]) else []
+            return SimpleNamespace(status=200, krop=krop, korrelations_id="k")
         return original(metode, sti, **kw)
 
     klient.kald = kald
-    loader, afviste = _loader(klient)
+    klient.oprettet = oprettet
+    return klient
+
+
+class Gateway:
+    def __init__(self, status=200, krop=None, klient=None):
+        self.status, self.krop, self.klient, self.log = status, krop, klient, []
+
+    def kald(self, metode, sti, **kw):
+        self.log.append({"metode": metode, "sti": sti, **kw})
+        if self.klient is not None:
+            self.klient.oprettet["ja"] = True
+        return SimpleNamespace(status=self.status, krop=self.krop, korrelations_id="g")
+
+
+def test_person_der_ikke_findes_afvises_uden_gateway():
+    from konvertering.sbsys.errors import ValideringsFejl
+
+    loader, _ = _loader(_uden_person(Klient()))
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(_sag())
+    assert e.value.regel == "part_ikke_i_sbsys"
+
+
+def test_manglende_person_er_en_pladsholder_uden_cpr_i_payloaden():
+    from konvertering.loaders.sag import OPRET_VIA_SBSIP
+
+    loader, _ = _loader(_uden_person(Klient()))
+    loader.k.sbsip_klient = Gateway(krop={"id": 4242})
     p = loader.payload(_sag())
-    assert p["PrimaryPart"] == {PARTDTO_CPR: "010101-1234", "PartType": "Person"}
-    assert p["Parts"] == [p["PrimaryPart"]]
-    assert not afviste
+    assert p["PrimaryPart"] == {"PartId": None, "PartType": "Person", OPRET_VIA_SBSIP: True}
+    assert "0101011234" not in json.dumps(p) and "010101-1234" not in json.dumps(p)
+    assert not loader.k.sbsip_klient.log, "dry-run/payload kalder aldrig gatewayen"
+
+
+def test_manglende_person_oprettes_via_sbsip_foer_sagen():
+    klient = _uden_person(Klient())
+    loader, _ = _loader(klient)
+    gw = loader.k.sbsip_klient = Gateway(krop={"id": 4242, "navn": "x"})
+    s = _sag()
+    loader.send(s, loader.payload(s))
+    assert gw.log[0]["metode"] == "PUT" and gw.log[0]["sti"] == "/resources/person/sbsys"
+    assert gw.log[0]["json"] == {"cpr": "010101-1234", "externalSourceName": "GO-SBSYS-Konvertering",
+                                 "createIfNotExists": True}
+    opret = next(x for x in klient.log if x["sti"].endswith("/sag/template"))["json"]
+    assert opret["PrimaryPart"] == {"PartId": 4242, "PartType": "Person"}
+    assert opret["Parts"] == [opret["PrimaryPart"]]
+    assert loader._part_cache["0101011234"] == 4242, "næste sag på barnet opretter ikke igen"
+
+
+def test_sbsip_svar_uden_id_giver_ny_soegning():
+    klient = _uden_person(Klient(), fundet_efter_oprettelse=True)
+    loader, _ = _loader(klient)
+    loader.k.sbsip_klient = Gateway(krop={}, klient=klient)
+    s = _sag()
+    loader.send(s, loader.payload(s))
+    opret = next(x for x in klient.log if x["sti"].endswith("/sag/template"))["json"]
+    assert opret["PrimaryPart"]["PartId"] == 99
+
+
+@pytest.mark.parametrize("status", [404, 406])
+def test_sbsip_kan_ikke_oprette_personen(status):
+    klient = _uden_person(Klient())
+    loader, _ = _loader(klient)
+    loader.k.sbsip_klient = Gateway(status=status)
+    s = _sag()
+    with pytest.raises(PermanentFejl) as e:
+        loader.send(s, loader.payload(s))
+    assert e.value.http_status == status
+    assert not [x for x in klient.log if x["sti"].endswith("/sag/template")], "ingen sag oprettes"
 
 
 def test_firma_der_ikke_findes_afvises_stadig():

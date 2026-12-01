@@ -464,6 +464,10 @@ def _parser() -> argparse.ArgumentParser:
     kald.add_argument("--base", default=None, help="Anden vært end SBSYS_BASE_URL")
     kald.add_argument("--bu", action="store_true",
                       help="Kald Børn og Unge-API'et (værten i SBSYS_BU_BASE_URL)")
+    kald.add_argument("--core", action="store_true",
+                      help="Kald SBSYS' core-API (værten i SBSYS_CORE_BASE_URL)")
+    kald.add_argument("--gateway", action="store_true",
+                      help="Kald SBSIP-gatewayen (SBSIP_GATEWAY_URL), fx /resources/person/sbsys")
     kald.add_argument("--krop", type=Path, default=None, help="JSON-fil som request-body")
     kald.add_argument("--ud", type=Path, default=None, metavar="FIL",
                       help="Skriv HELE svaret til en fil (UTF-8). Skærmen viser kun "
@@ -1648,6 +1652,13 @@ def _kald(settings: Settings, args: argparse.Namespace) -> int:
             print("SBSYS_BU_BASE_URL er ikke sat i .env.", file=sys.stderr)
             return 2
         sbsys = replace(sbsys, base_url=sbsys.bu_base_url)
+    elif args.core or args.gateway:
+        navn, vaert = (("SBSYS_CORE_BASE_URL", sbsys.core_base_url) if args.core
+                       else ("SBSIP_GATEWAY_URL", sbsys.sbsip_gateway_url))
+        if not vaert:
+            print(f"{navn} er ikke sat i .env.", file=sys.stderr)
+            return 2
+        sbsys = replace(sbsys, base_url=vaert)
     elif args.base:
         sbsys = replace(sbsys, base_url=args.base.rstrip("/"))
     log.info("Kalder %s", sbsys.base_url)

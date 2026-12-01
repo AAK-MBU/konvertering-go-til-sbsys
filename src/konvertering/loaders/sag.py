@@ -45,7 +45,12 @@ log = logging.getLogger(__name__)
 
 # PartDto's CPR-felt (CreateSagFromSkabelonDto.PrimaryPart / Parts). Ikke det
 # samme navn som i personsøgningen (CprNummer) — SBSYS staver det forskelligt.
-PARTDTO_CPR = "CPRnummer"
+# Pladsholder i payloaden for en person der ikke findes i SBSYS endnu. Ingen
+# CPR i den: CPR'et huskes i _part_nummer og bruges først i send(), hvor
+# SBSIP-gatewayen opretter personen og giver PartId'et (01-12-2026). Så
+# kalder en dry-run aldrig gatewayen, og --vis-payload viser intet CPR.
+OPRET_VIA_SBSIP = "_opret_via_sbsip"
+SBSIP_AFSENDER = "GO-SBSYS-Konvertering"
 
 # Organiseringer hvor ansættelsesstedet IKKE sendes: SBSYS sætter det selv ud
 # fra sagsbehandleren (set i prod 27-11-2026: et skift af sagsbehandler på en
@@ -266,7 +271,8 @@ class SagLoader(Loader[Sag]):
             return str(mappe["Id"]), ("EKSISTERENDE digital mappe, ikke oprettet"
                                       + (f": {nummer}" if isinstance(nummer, str) else ""))
         efter = payload.get(EFTER_OPRETTELSE) or {}
-        oprettelse = {k: v for k, v in payload.items() if k != EFTER_OPRETTELSE}
+        oprettelse = self._med_oprettet_part(
+            objekt, {k: v for k, v in payload.items() if k != EFTER_OPRETTELSE})
 
         # Før oprettelse: findes sagen allerede? Fanger det tilfælde hvor et
         # tidligere kald nåede frem, men svaret gik tabt.
@@ -303,6 +309,57 @@ class SagLoader(Loader[Sag]):
         if efter.get("status"):
             self._saet_status(objekt, sbsys_id, efter["status"])
         return sbsys_id, sbsys_nummer
+
+    def _med_oprettet_part(self, objekt: Sag, krop: dict[str, Any]) -> dict[str, Any]:
+        """Står parten som pladsholder, oprettes personen via SBSIP, og
+        kroppen får det rigtige PartId. Ellers uændret."""
+        e = self.k.endpoints
+        part = krop.get(e.felt("sag", "primaer_part"))
+        if not (isinstance(part, dict) and part.get(OPRET_VIA_SBSIP)):
+            return krop
+        part_id = self._opret_person_via_sbsip(objekt)
+        rigtig = {e.felt("part", "part_id"): part_id, e.felt("part", "part_type"): "Person"}
+        return {**krop, e.felt("sag", "primaer_part"): rigtig, e.felt("sag", "parter"): [rigtig]}
+
+    def _opret_person_via_sbsip(self, objekt: Sag) -> int:
+        """PUT person/sbsys på SBSIP-gatewayen -> personens PartId i SBSYS.
+
+        createIfNotExists=true: personen hentes fra Serviceplatformen og
+        oprettes. Gentages kaldet (fx efter et tabt svar), opdateres den
+        blot — der oprettes ikke en dublet.
+        """
+        nummer = self._part_nummer.get(objekt.kilde_noegle)
+        if not nummer:
+            raise PermanentFejl("Intet CPR at oprette personen ud fra")
+        cpr, _ = nummer
+        op = self.k.endpoints.operation("sbsip_person")
+        svar = self.k.sbsip_klient.kald(
+            op.metode, op.sti, operation="sbsip_person",
+            json={"cpr": cpr, "externalSourceName": SBSIP_AFSENDER,
+                  "createIfNotExists": True},
+            forventede_status=(200, 404, 406),
+            kontekst={"objekt_type": "sag", "kilde_noegle": objekt.kilde_noegle},
+        )
+        if svar.status == 404:
+            raise PermanentFejl("Personen kunne ikke oprettes: CPR findes ikke hos "
+                                "Serviceplatformen (SBSIP 404)", http_status=404,
+                                korrelations_id=svar.korrelations_id)
+        if svar.status == 406:
+            raise PermanentFejl("Personen kunne ikke oprettes: SBSIP afviste CPR'ets "
+                                "format (406)", http_status=406,
+                                korrelations_id=svar.korrelations_id)
+        part_id = _foerste(svar.krop, "id", "Id", "partId", "PartId", "ID")
+        if not part_id:
+            # Svaret skal indeholde id'et (oplyst 01-12-2026). Gør det ikke,
+            # findes personen nu i SBSYS, og en ny søgning giver id'et.
+            self._part_cache.pop(cpr.replace("-", ""), None)
+            self._part_cache.pop(cpr, None)
+            part_id = self._slaa_part_op(cpr, False)
+        # Næste sag på samme barn i kørslen skal ikke oprette igen.
+        self._part_cache[cpr.replace("-", "")] = int(part_id)
+        log.info("Sag %s: personen er oprettet/opdateret i SBSYS via SBSIP (PartId %s)",
+                 kort_noegle(objekt.kilde_noegle), part_id)
+        return int(part_id)
 
     def _saet_kommentar(self, objekt: Sag, sbsys_id: str, kommentar: str) -> None:
         """GET /api/sag/{id}, saet Kommentar, PUT hele sagen tilbage.
@@ -414,19 +471,20 @@ class SagLoader(Loader[Sag]):
         try:
             part_id = self._slaa_part_op(nummer, er_firma)
         except ValideringsFejl as fejl:
-            if er_firma or fejl.regel != "part_ikke_i_sbsys":
+            if er_firma or fejl.regel != "part_ikke_i_sbsys" \
+                    or getattr(self.k, "sbsip_klient", None) is None:
                 raise
-            # FORSØG (27-11-2026): personen findes ikke i SBSYS' eget register.
-            # Brugerfladen opretter den i så fald fra CPR-registret, når sagen
-            # oprettes. Vi sender parten med CPR i stedet for PartId (PartDto
-            # har CPRnummer) og ser om SBSYS gør det samme. Afviser SBSYS det,
-            # fejler sagen med SBSYS' egen fejltekst.
-            log.warning("Sag %s: den primære part findes ikke i SBSYS - sendes med CPR, "
-                        "så SBSYS kan oprette den fra CPR-registret (forsøg)",
-                        kort_noegle(objekt.kilde_noegle))
+            # Personen findes ikke i SBSYS' eget register. Den oprettes via
+            # SBSIP-gatewayen (CPR -> Serviceplatformen -> SBSYS), som knappen
+            # "Opret og tilknyt part" gør — men først i send(). (At sende
+            # CPRnummer i PrimaryPart gav 404 "partID:'0'", og POST
+            # /api/person opretter en "Unavngivet" person; 28-11-2026.)
+            log.info("Sag %s: den primære part findes ikke i SBSYS - oprettes via "
+                     "SBSIP ved indlæsning", kort_noegle(objekt.kilde_noegle))
             return {
-                PARTDTO_CPR: _formatér_nummer(nummer, er_firma),
+                self.k.endpoints.felt("part", "part_id"): None,
                 self.k.endpoints.felt("part", "part_type"): "Person",
+                OPRET_VIA_SBSIP: True,
             }
         return {
             self.k.endpoints.felt("part", "part_id"): part_id,
