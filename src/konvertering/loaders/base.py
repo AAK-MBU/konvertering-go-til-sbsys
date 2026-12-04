@@ -36,6 +36,7 @@ from ..sbsys.errors import (
     ForbigaaendeFejl,
     KonverteringsFejl,
     PermanentFejl,
+    UdeladtMedVilje,
     VaertsnavnFejl,
     ValideringsFejl,
 )
@@ -63,6 +64,10 @@ class Kontekst:
     # Klienten mod Børn og Unge-API'et. None når SBSYS_BU_BASE_URL ikke er
     # sat; så afvises indsatser med en besked i stedet for en AttributeError.
     bu_klient: SbsysKlient | None = None
+    # SBSIP-gatewayen (SBSIP_GATEWAY_URL) og core-API'et (SBSYS_CORE_BASE_URL).
+    # None når de ikke er sat.
+    sbsip_klient: SbsysKlient | None = None
+    core_klient: SbsysKlient | None = None
     run_id: int | None = None
     # Udskriv payloaden i dry-run. Til gennemsyn før første rigtige kald.
     vis_payload: bool = False
@@ -177,6 +182,13 @@ class Loader(ABC, Generic[T]):
         try:
             objekt = self.byg(raekke)
             payload = self.payload(objekt)
+        except UdeladtMedVilje as e:
+            # En beslutning, ikke en fejl. Intet skrives i id_map: ændres
+            # mapningen fra 'ignorer' til 'map', skal objektet med i næste
+            # kørsel uden at nogen først skal nulstille det.
+            log.debug("%s %s udeladt med vilje: %s", self.objekt_type, ref, e)
+            r.sprunget_over += 1
+            return
         except ValideringsFejl as e:
             self._afvis(kilde_noegle, e.regel, "blok", str(e), e.felt, e.vaerdi,
                         boelge=self._boelge(raekke))
@@ -229,6 +241,9 @@ class Loader(ABC, Generic[T]):
             self._fil_fejl(e, kilde_noegle, raekke, r)
             return
         except PermanentFejl as e:
+            # Sig HVORFOR med det samme. Uden linjen viste kørslen kun
+            # "fejlet=1", og grunden skulle graves frem med konv status.
+            log.warning("%s %s afvist af SBSYS: %s", self.objekt_type, ref, maskér(str(e))[:400])
             self.k.idmap.markér_fejlet(self.objekt_type, kilde_noegle, maskér(str(e)))
             self._afvis(kilde_noegle, "sbsys_afviste", "blok", maskér(str(e)),
                         boelge=self._boelge(raekke))
@@ -237,6 +252,8 @@ class Loader(ABC, Generic[T]):
         except ForbigaaendeFejl as e:
             # Alle genforsøg er brugt. Objektet forbliver 'pending' og
             # samles op af næste kørsel — ingen manuel oprydning nødvendig.
+            log.warning("%s %s fejlede efter alle genforsøg: %s", self.objekt_type, ref,
+                        maskér(str(e))[:400])
             self.k.idmap.markér_fejlet(self.objekt_type, kilde_noegle, maskér(str(e)))
             r.fejlet += 1
             return

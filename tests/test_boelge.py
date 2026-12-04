@@ -231,8 +231,10 @@ def test_borgersager_og_emnesager_er_adskilte():
     assert "borger-emnesager" not in seedet, "den gamle samlede bølge er væk"
 
 
-def test_der_er_ti_boelger():
-    assert len(_seedede_boelger()) == 10
+def test_der_er_elleve_boelger():
+    """Ti fra konverteringsplanen + digitale-mapper (ELM, 30-11-2026)."""
+    assert len(_seedede_boelger()) == 11
+    assert "digitale-mapper" in _seedede_boelger()
 
 
 def test_hver_organisering_vaerdi_peger_paa_en_seedet_boelge():
@@ -251,5 +253,5 @@ def test_hver_organisering_vaerdi_peger_paa_en_seedet_boelge():
     for r in raekker:
         if r["sbsys_vaerdi"]:
             assert r["sbsys_vaerdi"] in seedet, f"{r['go_vaerdi']} peger på en ukendt bølge"
-    # ELM står bevidst tom: området dækker seks bølger, og enheden afgør.
-    assert next(r for r in raekker if r["go_vaerdi"] == "ELM")["sbsys_vaerdi"] == ""
+    # ELM: én bølge (30-11-2026) — kun dokumenter til eksisterende mapper.
+    assert next(r for r in raekker if r["go_vaerdi"] == "ELM")["sbsys_vaerdi"] == "digitale-mapper"
