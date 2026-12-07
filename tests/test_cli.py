@@ -461,3 +461,63 @@ def test_go_kopi_tager_alle_syv_tabeller_og_overskriver_ikke_som_standard():
     assert "N'$(GENTAG|nej)' <> N'ja'" in sql
     sql_ud, mangler = erstat_variabler(sql, [])
     assert not mangler and "N'nej' <> N'ja'" in sql_ud
+
+
+# --- konv load alle ------------------------------------------------------------
+
+def _load_args(**kw):
+    from types import SimpleNamespace
+    return SimpleNamespace(**{"objekt_type": "alle", "noegle": None, "boelge": None,
+                              "graense": None, "vis_payload": False, **kw})
+
+
+def test_load_alle_parses():
+    args = _parser().parse_args(["load", "alle", "--boelge", "ppr", "--live"])
+    assert (args.objekt_type, args.boelge, args.live) == ("alle", "ppr", True)
+
+
+def test_load_alle_koerer_sag_dokument_indsats_i_den_raekkefoelge(monkeypatch):
+    from konvertering import cli
+
+    koert = []
+    monkeypatch.setattr(cli, "_load_en",
+                        lambda _s, _a, t: (koert.append(t), (0, f"{t} ok"))[1])
+    assert cli._load(None, _load_args()) == 0
+    assert koert == ["sag", "dokument", "indsats"]
+
+
+def test_load_alle_fortsaetter_forbi_en_tom_objekttype(monkeypatch):
+    from konvertering import boelge, cli
+
+    koert = []
+
+    def en(_s, _a, t):
+        koert.append(t)
+        if t == "indsats":
+            raise boelge.TomBoelge("Bølgen 'digitale-mapper' har ingen indsats-objekter")
+        return (1 if t == "dokument" else 0), f"{t}"
+
+    monkeypatch.setattr(cli, "_load_en", en)
+    assert cli._load(None, _load_args(boelge="digitale-mapper")) == 1, "værste kode vinder"
+    assert koert == ["sag", "dokument", "indsats"]
+
+
+def test_load_alle_stopper_ved_opsaetningsfejl(monkeypatch):
+    from konvertering import cli
+    from konvertering.sbsys.errors import AutentifikationsFejl
+
+    koert = []
+
+    def en(_s, _a, t):
+        koert.append(t)
+        raise AutentifikationsFejl("401")
+
+    monkeypatch.setattr(cli, "_load_en", en)
+    with pytest.raises(AutentifikationsFejl):
+        cli._load(None, _load_args())
+    assert koert == ["sag"]
+
+
+def test_load_alle_afviser_noegle():
+    from konvertering import cli
+    assert cli._load(None, _load_args(noegle="PPR-2015-1")) == 2

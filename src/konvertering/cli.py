@@ -396,7 +396,9 @@ def _parser() -> argparse.ArgumentParser:
                         help="Spring SHA-256 over — meget hurtigere ved første gennemløb")
 
     load = under.add_parser("load", help="Indlæs en objekttype i SBSYS")
-    load.add_argument("objekt_type", choices=sorted(LOADERS))
+    load.add_argument("objekt_type", choices=[*sorted(LOADERS), ALLE],
+                      help=f"Én objekttype, eller '{ALLE}': " + " -> ".join(ALLE_RAEKKEFOELGE)
+                      + " i den rækkefølge")
     load.add_argument("--graense", type=int, default=None)
     load.add_argument("--noegle", default=None, help="Kør kun ét objekt")
     load.add_argument("--boelge", default=None,
@@ -1313,31 +1315,77 @@ def _boelge(settings: Settings, args) -> int:
     return 0
 
 
+# `konv load alle`: sag først — dokumenter og indsatser finder deres sag i
+# konv.id_map. Journalnotater er dokumenter (extract'et lægger dem i
+# stg.dokument), så notat-loaderen er ikke med.
+ALLE = "alle"
+ALLE_RAEKKEFOELGE = ("sag", "dokument", "indsats")
+
+
 def _load(settings: Settings, args) -> int:
+    if args.objekt_type != ALLE:
+        kode, _ = _load_en(settings, args, args.objekt_type)
+        return kode
+
+    if args.noegle:
+        log.error("--noegle kan ikke bruges med 'alle': nøglen er forskellig for sag, "
+                  "dokument og indsats. Brug 997_udvalg_kilde.sql til enkelte sager.")
+        return 2
+    if getattr(settings, "dry_run", False):
+        # Dokumenternes og indsatsernes arbejdslister kræver at sagen er
+        # 'loaded' i konv.id_map, og en dry-run opretter ingen sag.
+        log.warning("DRY-RUN: dokumenter og indsatser vises KUN for sager der allerede er "
+                    "indlæst. For en ny sag: kør `konv load sag --live` først, og dry-run "
+                    "så dokument og indsats.")
+    koder: list[int] = []
+    resultater: list[tuple[str, str]] = []
+    for objekt_type in ALLE_RAEKKEFOELGE:
+        log.info("=== konv load alle: %s ===", objekt_type)
+        try:
+            kode, resultat = _load_en(settings, args, objekt_type)
+        except boelge.TomBoelge as e:
+            # En bølge uden fx indsatser (ELM) er ikke en fejl her: de andre
+            # objekttyper skal stadig køres.
+            log.info("%s: intet at indlæse — %s", objekt_type, str(e).splitlines()[0])
+            resultater.append((objekt_type, "intet at indlæse"))
+            continue
+        # Opsætningsfejl (login, vært, certifikat) slipper igennem som
+        # undtagelser og stopper hele kæden — de rammer alle tre ens.
+        koder.append(kode)
+        resultater.append((objekt_type, str(resultat) if resultat is not None else f"kode {kode}"))
+        if kode == 2:
+            break
+    log.info("=== konv load alle: samlet ===")
+    for objekt_type, tekst in resultater:
+        log.info("  %-9s %s", objekt_type, tekst)
+    return max(koder, default=0)
+
+
+def _load_en(settings: Settings, args, objekt_type: str) -> tuple[int, object]:
     db = Database(settings.db)
 
     # Valideres FØR kørslen starter. En stavefejl i bølgekoden ville ellers
     # give nul rækker, nul fejl og en fuldstændig grøn rapport.
     valgt = boelge.valider(db, args.boelge)
     if valgt and not args.noegle:
-        antal = boelge.kraev_arbejde(db, args.objekt_type, valgt)
-        log.info("Bølge %s: %d %s-objekter til indlæsning", valgt, antal, args.objekt_type)
+        antal = boelge.kraev_arbejde(db, objekt_type, valgt)
+        log.info("Bølge %s: %d %s-objekter til indlæsning", valgt, antal, objekt_type)
 
-    _kontroller_maal(db, settings, args.objekt_type, valgt)
+    _kontroller_maal(db, settings, objekt_type, valgt)
 
     # Testmiljøets id'er og feltnavne må aldrig følge med ind i produktion.
     if settings.er_produktion and (antal_test := aktive_testvaerdier(db)):
         log.error("%d aktive kodelisterækker kommer fra testmiljøet. Kør "
                   "`konv mapping load` med KONV_MILJOE=prod først.", antal_test)
-        return 2
+        return 2, None
 
     run_id = opret_run(
         db, fase="load", miljoe=settings.miljoe, dry_run=settings.dry_run,
-        objekt_type=args.objekt_type, kodeversion=settings.kodeversion,
+        objekt_type=objekt_type, kodeversion=settings.kodeversion,
         boelge=valgt, maal=settings.sbsys.base_url,
     )
     kontekst = byg_kontekst(settings, run_id, valgt, args.vis_payload)
-    loader = LOADERS[args.objekt_type](kontekst)
+    loader = LOADERS[objekt_type](kontekst)
     try:
         resultat = (
             loader.behandl_noegle(args.noegle) if args.noegle
@@ -1345,7 +1393,7 @@ def _load(settings: Settings, args) -> int:
         )
         afslut_run(db, run_id, "ok", str(resultat))
         log.info("Kørsel %d færdig: %s", run_id, resultat)
-        return 0 if resultat.fejlet == 0 else 1
+        return (0 if resultat.fejlet == 0 else 1), resultat
     except Exception as e:
         afslut_run(db, run_id, "fejlet", str(e)[:1000])
         raise
