@@ -283,6 +283,21 @@ def _vaerdi_noegle(kodelister: Any, kolonne: str, raa: str) -> str:
 
 
 SAGSBEHANDLER_KOLONNE = "Sagsbehandler"
+
+
+def az_i_navn(navn: Any) -> set[str]:
+    """AZ-identerne i en valgmuligheds navn. LIS' sagsbehandler-liste har
+    navnene som "Navn (az12345)" og ingen eksterne nøgler (prod 07-12-2026)."""
+    return {a.casefold() for a in _AZ_ALENE.findall(str(navn or ""))}
+
+
+def find_paa_az(katalog, muligheder: list[dict[str, Any]], az: str) -> list[dict[str, Any]]:
+    """Valgmulighederne for en AZ-ident: på den eksterne nøgle, ellers på
+    AZ-identen i navnet."""
+    az = az.strip().casefold()
+    eksterne = katalog.eksterne_noegler()
+    traef = [m for m in muligheder if eksterne.get(int(m.get("id", -1))) == az]
+    return traef or [m for m in muligheder if az in az_i_navn(m.get("vaerdiMulighed"))]
 SYSTEMKONTO_STANDARDNAVN = "MBU Systemkonto"
 
 
@@ -322,8 +337,7 @@ def _sagsbehandler(katalog, kodelister, raa: str, felt: Felt, advar) -> dict[str
     hit = kodelister.sagsbehandler(raa)
     if hit:
         az, navn = hit
-        eksterne = katalog.eksterne_noegler()
-        traef = [m for m in muligheder if eksterne.get(int(m.get("id", -1))) == az.casefold()]
+        traef = find_paa_az(katalog, muligheder, az)
         if not traef and navn:
             ens = [m for m in muligheder
                    if str(m.get("vaerdiMulighed") or "").strip().casefold() == navn.casefold()]

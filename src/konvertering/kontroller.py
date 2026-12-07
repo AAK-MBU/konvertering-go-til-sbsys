@@ -323,7 +323,9 @@ class Kontrol:
                      OK if len(egen) == 1 else MANGLER,
                      "" if len(egen) == 1 else "findes den ikke, bliver feltet tomt for ukendte "
                      "sagsbehandlere. Findes den under et andet navn: KONV_SYSTEMKONTO_NAVN")
+        from .tilbudsfelter import az_i_navn
         noegler = {v for v in self.katalog.eksterne_noegler().values() if v}
+        noegler |= {a for m in muligheder for a in az_i_navn(m.get("vaerdiMulighed"))}
         navne = Counter(norm(m.get("vaerdiMulighed")) for m in muligheder)
         raekker = self.k.db.hent_alle(
             "SELECT DISTINCT vaerdimulighed_external_key, vaerdimulighed_navn "
@@ -337,7 +339,8 @@ class Kontrol:
         self.tilfoej("sagsbehandlerliste", f"liste {lid}: nøgletabellens personer",
                      f"{len(raekker)} personer", f"{paa_az} på AZ, {paa_navn} på navn",
                      OK if not mangler else MANGLER,
-                     f"{mangler} findes ikke - de får vores egen bruger på indsatsen"
+                     f"{mangler} findes ikke - feltet bliver tomt på deres indsatser "
+                     "(eller vores egen bruger, hvis den er i listen)"
                      if mangler else "")
 
     # --- 12. brugere (kun antal) -----------------------------------------------

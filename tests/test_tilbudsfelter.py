@@ -360,3 +360,20 @@ def test_uden_vores_bruger_i_listen_udelades_feltet(monkeypatch):
             med_system=False)
     assert u.felt_vaerdier == []
     assert "findes ikke i listen" in u.advarsler[0].besked
+
+
+def test_sagsbehandler_findes_paa_az_i_valgmulighedens_navn():
+    """Prod 07-12-2026: listen er "Navn (az12345)" og har ingen eksterne nøgler."""
+    import tests.test_tilbudsfelter as t
+    gammel = t.MULIGHEDER[103]
+    t.MULIGHEDER[103] = [{"id": 640, "vaerdiMulighed": "Helt Andet Navn (AZ12345)", "aktiv": True},
+                         {"id": 641, "vaerdiMulighed": "Nogen Andre (az123456)", "aktiv": True}]
+    try:
+        k = _kodelister()
+        m = Kodelister(k._poster, {}, {"F. Efternavn": ("az12345", "Fornavn Efternavn")})
+        katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+        u = byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Sagsbehandler": "F. Efternavn"})
+    finally:
+        t.MULIGHEDER[103] = gammel
+    assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 640}]
+    assert not u.advarsler
