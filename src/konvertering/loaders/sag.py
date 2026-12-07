@@ -13,6 +13,7 @@ from ..sbsys.errors import (
     CertifikatFejl,
     ForbigaaendeFejl,
     PermanentFejl,
+    UdeladtMedVilje,
     VaertsnavnFejl,
     ValideringsFejl,
 )
@@ -135,6 +136,14 @@ class SagLoader(Loader[Sag]):
         if organisering(raekke) == ELM:
             return self._byg_elm(raekke)
         m = self.k.kodelister
+        # handling = ignorer på skabelonen: sagen konverteres bevidst ikke
+        # (fx "Basisteam fortroligt": "Sager + indhold skal IKKE konverteres",
+        # TIL_PPR-arket, 07-12-2026). Uden dette gav ignorer blot en sag UDEN
+        # skabelon. Dokumenter og indsatser følger med, da deres arbejdslister
+        # kræver at sagen er indlæst.
+        noegle = skabelon_noegle(raekke, m)
+        if m.er_udeladt("sagsskabelon", noegle):
+            raise UdeladtMedVilje(f"sagsprofilen '{noegle}' konverteres ikke")
         return Sag(
             kilde_noegle=str(raekke["kilde_noegle"]),
             titel=sagstitel(raekke),

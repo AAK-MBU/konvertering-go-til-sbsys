@@ -11,8 +11,8 @@ tilbud;Specialskole;PPR;10;Specialskole;map;Mappetypen. Fra TIL_PPR_Konvertering
 tilbud;Støtteressourcer;PPR;11;Støtteressourcer;map;Mappetypen. Fra TIL_PPR_Konverteringsark_foranstaltningsdata (17-11-2026). Id hentes med konv opslag katalog mod PRODUKTION.;;
 tilbud;Tale-hørekonsulent;PPR;12;Tale-hørekonsulent;map;Mappetypen. Fra TIL_PPR_Konverteringsark_foranstaltningsdata (17-11-2026). Id hentes med konv opslag katalog mod PRODUKTION.;;
 tilbud;Børnesamtaler;PPR;13;Børnesamtaler;map;Mappetypen — data konverteres, tilbuddet gøres inaktivt efter. Fra TIL_PPR_Konverteringsark_foranstaltningsdata (17-11-2026). Id hentes med konv opslag katalog mod PRODUKTION.;;
-tilbud;Gruppeforløb - dagtilbud;PPR;14;Gruppeforløb;map;Mappetypen — dagtilbud og skole bliver ét tilbud. Fra TIL_PPR_Konverteringsark_foranstaltningsdata (17-11-2026). Id hentes med konv opslag katalog mod PRODUKTION.;;
-tilbud;Gruppeforløb - skole;PPR;14;Gruppeforløb;map;Mappetypen — dagtilbud og skole bliver ét tilbud. Fra TIL_PPR_Konverteringsark_foranstaltningsdata (17-11-2026). Id hentes med konv opslag katalog mod PRODUKTION.;;
+tilbud;Gruppeforløb - dagtilbud;PPR;14;Gruppeforløb - Dagtilbud;map;Mappetypen. Eget tilbud efter nulstillingen (07-12-2026 - før ét fælles Gruppeforløb). Fra TIL_PPR_Konverteringsark_foranstaltningsdata (17-11-2026). Id hentes med konv opslag katalog mod PRODUKTION.;;
+tilbud;Gruppeforløb - skole;PPR;14;Gruppeforløb - Skole;map;Mappetypen. Eget tilbud efter nulstillingen (07-12-2026 - før ét fælles Gruppeforløb). Fra TIL_PPR_Konverteringsark_foranstaltningsdata (17-11-2026). Id hentes med konv opslag katalog mod PRODUKTION.;;
 tilbud;Back2School;PPR;;;ignorer;Foranstaltningsdata skal IKKE konverteres (konverteringsarket). Sagen konverteres stadig.;;
 tilbud;Basisteam;PPR;;;ignorer;Foranstaltningsdata skal IKKE konverteres (konverteringsarket). Sagen konverteres stadig.;;
 tilbud;Basisteam fortroligt;PPR;;;ignorer;Foranstaltningsdata skal IKKE konverteres (konverteringsarket). Sagen konverteres stadig.;;
@@ -21,3 +21,4 @@ tilbud;Fysioterapeut PPR;PPR;;;ignorer;Foranstaltningsdata skal IKKE konverteres
 tilbud;Konsulent;PPR;;;ignorer;Foranstaltningsdata skal IKKE konverteres (konverteringsarket). Sagen konverteres stadig.;;
 tilbud;Tværgående trivselsteam;PPR;;;ignorer;Foranstaltningsdata skal IKKE konverteres (konverteringsarket). Sagen konverteres stadig.;;
 tilbud;Befordring;PPR;;;ignorer;Foranstaltningsdata skal IKKE konverteres (konverteringsarket). Sagen konverteres stadig.;;
+tilbud;Cool kids;PPR;;;ignorer;GO's Indholdstype staves 'Cool kids' (1 raekke - set 07-12-2026). Foranstaltningsdata skal IKKE konverteres (konverteringsarket). Sagen konverteres stadig.;;

@@ -548,6 +548,12 @@ def test_kle_og_facet_kommer_fra_skabelonen_og_slaas_ikke_op():
             slaaet_op.append(liste)
             return "1"
 
+        def er_udeladt(self, liste, vaerdi):
+            return False
+
+        def findes(self, liste, vaerdi):
+            return False
+
     loader = SagLoader(SimpleNamespace(endpoints=Endpoints(), kodelister=Kodelister()))
     loader._ansvarlig = lambda raekke: None
     sag = loader.byg({"kilde_noegle": "S", "kle_go": "17.03.83 Ukendt", "facet_go": "G01"})
@@ -868,3 +874,16 @@ def test_firma_der_ikke_findes_afvises_stadig():
                                                             korrelations_id="k")
     with pytest.raises(ValideringsFejl):
         loader.payload(_sag())
+
+
+def test_skabelon_med_ignorer_springer_sagen_over():
+    """Basisteam fortroligt: 'Sager + indhold skal IKKE konverteres' (07-12-2026)."""
+    from konvertering.mapping import Kodelister, Opslag
+    from konvertering.sbsys.errors import UdeladtMedVilje
+
+    loader, _ = _loader(Klient())
+    loader.k.kodelister = Kodelister({
+        ("sagsskabelon", "Basisteam fortroligt"): Opslag(None, "ignorer")})
+    with pytest.raises(UdeladtMedVilje):
+        loader.byg({"kilde_noegle": "PPR-1", "organisering_go": "PPR",
+                    "sagstype_go": "Basisteam fortroligt", "titel": "t"})

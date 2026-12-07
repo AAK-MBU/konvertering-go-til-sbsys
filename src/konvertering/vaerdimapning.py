@@ -36,12 +36,14 @@ from .mapping import KOLONNER as MAPPING_KOLONNER
 
 VAERDI_LISTE = "tilbudsfeltvaerdi"
 
-# SBSYS-værdilisten for hver liste i gennemsynet (prod, 23-11-2026).
+# SBSYS-værdilisten for hver liste i gennemsynet. Nye id'er efter at prod
+# blev nulstillet (07-12-2026; før: 23, 27, 26, 2), fundet med
+# `konv kontroller --forslag` via feltet der bruger listen.
 SBSYS_LISTE_ID: dict[str, int] = {
-    "bevillingssted": 23,
-    "institution": 27,
-    "klassetrin": 26,
-    "kommune": 2,
+    "bevillingssted": 1,    # feltet 'Bevillingssted'
+    "institution": 6,       # feltet 'Skole eller institution'
+    "klassetrin": 4,        # feltet 'Klassetrin'
+    "kommune": 5,           # feltet 'Betalingskommune'
 }
 
 _LIS = re.compile(r"\[(\d+)\]\s*$")
