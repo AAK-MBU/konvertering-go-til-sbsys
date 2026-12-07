@@ -25,6 +25,8 @@ SVAR = {
                           {"Id": 17, "Navn": "PPRsag - noget andet"},
                           {"Id": 1, "Navn": "Digital mappe - skole"}],
     "/api/sag/sagStatusList": [{"Id": 1, "Navn": "Åben"}],
+    "/api/dokumentarter/alle": [{"Id": 1, "Navn": "Indgående"}],
+    "/api/ansaettelsessted/alle": [],
     "/bu_api/foranstaltning/katalog": [
         {"id": 1, "navn": ".", "foranstaltninger": [
             {"id": 1, "navn": "PPR", "tilbuds": [{"id": 9, "navn": "Specialklasse"}]}]}],
@@ -110,3 +112,53 @@ def test_et_fejlende_omraade_stopper_ikke_de_andre(tmp_path):
     ud = ko.skriv(k.raekker, tmp_path / "k.csv")
     linjer = ud.read_text(encoding="utf-8-sig").splitlines()
     assert linjer[0].startswith("omraade;") and ";fejl;" in linjer[1], "problemer øverst"
+
+
+# --- --forslag ------------------------------------------------------------------
+
+HOVED = "liste;go_vaerdi;go_tekst;sbsys_vaerdi;sbsys_tekst;handling;kommentar;godkendt_af;godkendt_dato"
+
+
+def _mappe(tmp_path):
+    m = tmp_path / "mapping"
+    m.mkdir()
+    (m / "sagsskabelon.csv").write_bytes((
+        HOVED + "\r\n"
+        "sagsskabelon;Specialklasse;PPR;99;PPRsag - specialklasse;map;k;;\r\n"
+        "sagsskabelon;Psykolog;PPR;17;PPRsag - psykolog;map;k;;\r\n"
+        "sagsskabelon;MBU DT Klage;x;;;bloker;k;;\r\n").encode())
+    for fil, go, sid, tekst in [("tilbud", "Specialklasse", "3", "Specialklasse"),
+                                ("paragraf", "Specialklasse", "7", "."),
+                                ("foranstaltning", "Specialklasse", "7", "PPR")]:
+        (m / f"{fil}.csv").write_text(f"{HOVED}\n{fil};{go};PPR;{sid};{tekst};map;k;;\n",
+                                      encoding="utf-8")
+    return m
+
+
+def test_forslag_finder_nye_id_paa_navnet(tmp_path):
+    m = _mappe(tmp_path)
+    forslagene, lister = ko.forslag(_kontrol(), m)
+    s = {(f.fil, f.go_vaerdi): (f.ny, f.status) for f in forslagene}
+    assert s[("sagsskabelon", "Specialklasse")] == ("16", ko.AENDRET)
+    assert s[("sagsskabelon", "Psykolog")] == ("17", ko.IKKE_FUNDET), "navnet findes ikke: urørt"
+    assert ("sagsskabelon", "MBU DT Klage") not in s, "blokerede rækker røres ikke"
+    assert s[("tilbud", "Specialklasse")] == ("9", ko.AENDRET)
+    assert s[("paragraf", "Specialklasse")] == ("1", ko.AENDRET)
+    assert s[("foranstaltning", "Specialklasse")] == ("1", ko.AENDRET)
+    assert lister["klassetrin"].status == ko.IKKE_FUNDET
+
+
+def test_forslag_retter_kun_de_aendrede_linjer_og_beholder_crlf(tmp_path):
+    m = _mappe(tmp_path)
+    foer = (m / "sagsskabelon.csv").read_bytes()
+    forslagene, _ = ko.forslag(_kontrol(), m)
+    talt = ko.skriv_forslag(forslagene, m)
+    efter = (m / "sagsskabelon.csv").read_bytes()
+    assert talt["sagsskabelon"] == 1
+    assert efter == foer.replace(b";99;PPRsag", b";16;PPRsag")
+    assert (m / "tilbud.csv").read_text(encoding="utf-8").splitlines()[1].split(";")[3] == "9"
+
+
+def test_tvetydigt_navn_roeres_ikke():
+    nyt, status = ko._vaelg(["4", "5"], "3")
+    assert (nyt, status) == ("3", ko.TVETYDIG)

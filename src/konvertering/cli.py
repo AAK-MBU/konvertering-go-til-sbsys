@@ -572,6 +572,9 @@ def _parser() -> argparse.ArgumentParser:
     kon.add_argument("--brugere", action="store_true",
                      help="Tjek også at sagsbehandlernes/systembrugernes AZ-identer findes "
                           "som brugere (~1.100 opslag; kun antal vises)")
+    kon.add_argument("--forslag", action="store_true",
+                     help="Find nye id'er ud fra navnene og skriv dem i mapping/*.csv "
+                          "(kun hvor navnet findes præcis én gang). Gennemse med git diff")
     kon.add_argument("--ud", type=Path, default=Path("rapporter/kontrol-prod.csv"))
     return p
 
@@ -1911,6 +1914,11 @@ def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
     from . import kontroller as ko
 
     kontekst = byg_kontekst(settings)
+    if args.forslag:
+        try:
+            return _kontroller_forslag(ko.Kontrol(kontekst))
+        finally:
+            kontekst.klient.luk()
     try:
         raekker = ko.Kontrol(kontekst).alt(MAPPING_MAPPE, brugere=args.brugere)
     finally:
@@ -1925,6 +1933,41 @@ def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
     if not args.brugere:
         print("Brugerne er ikke tjekket. Tilføj --brugere (tager et par minutter).")
     return 1 if problemer else 0
+
+
+def _kontroller_forslag(kontrol) -> int:  # noqa: ANN001
+    import csv as csv_modul
+    from collections import Counter
+
+    from . import kontroller as ko
+
+    forslagene, lister = ko.forslag(kontrol, MAPPING_MAPPE)
+    talt = ko.skriv_forslag(forslagene, MAPPING_MAPPE)
+    ud = Path("rapporter/forslag-prod.csv")
+    ud.parent.mkdir(parents=True, exist_ok=True)
+    with ud.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv_modul.writer(f, delimiter=";")
+        w.writerow(["fil", "go_vaerdi", "gammelt_id", "nyt_id", "navn", "status",
+                    "bemaerkning"])
+        orden = {ko.IKKE_FUNDET: 0, ko.TVETYDIG: 1, ko.AENDRET: 2, ko.UAENDRET: 3}
+        for x in sorted([*forslagene, *lister.values()],
+                        key=lambda x: (orden.get(x.status, 9), x.fil, x.go_vaerdi)):
+            w.writerow([x.fil, x.go_vaerdi, x.gammel, x.ny, x.navn, x.status, x.bemaerkning])
+
+    print(f"\n{'fil':32}{'aendret':>9}{'uaendret':>10}{'ikke_fundet':>13}{'tvetydig':>10}")
+    pr_fil: dict[str, Counter] = {}
+    for x in forslagene:
+        pr_fil.setdefault(x.fil, Counter())[x.status] += 1
+    for fil, c in pr_fil.items():
+        print(f"{fil:32}{c[ko.AENDRET]:>9}{c[ko.UAENDRET]:>10}{c[ko.IKKE_FUNDET]:>13}"
+              f"{c[ko.TVETYDIG]:>10}")
+    print("\nVærdilisternes id'er (SBSYS_LISTE_ID i vaerdimapning.py - rettes i koden):")
+    for x in lister.values():
+        print(f"  {x.go_vaerdi:15} {x.gammel:>5} -> {x.ny:<5} {x.status:12} ({x.navn})")
+    print(f"\nSkrevet i mapping/: {sum(talt.values())} rækker i {len(talt)} filer. "
+          f"Gennemse med: git diff mapping/")
+    print(f"Alle forslag, uløste øverst: {ud}")
+    return 0
 
 
 def _selvtest(settings: Settings) -> int:

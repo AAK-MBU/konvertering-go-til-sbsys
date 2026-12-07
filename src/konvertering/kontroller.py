@@ -369,3 +369,138 @@ def opsummering(raekker: list[Raekke]) -> dict[str, Counter]:
     for r in raekker:
         ud.setdefault(r.omraade, Counter())[r.status] += 1
     return ud
+
+
+# --- `konv kontroller --forslag`: nye id'er ud fra navnene (07-12-2026) ----------
+#
+# Efter nulstillingen har SBSYS de samme navne under nye id'er. Mapningens
+# BESLUTNINGER (hvilken GO-værdi -> hvilket SBSYS-navn) gælder stadig; kun
+# id'erne skal findes igen. Et id skrives KUN når navnet findes præcis én
+# gang i SBSYS. Alt andet står urørt og listes, så et menneske afgør det.
+
+AENDRET, UAENDRET, IKKE_FUNDET, TVETYDIG = "aendret", "uaendret", "ikke_fundet", "tvetydig"
+
+# Værdilisterne findes via det felt der bruger dem (tilbudsfelt.csv's navne).
+LISTE_FELT = {"bevillingssted": "Bevillingssted", "institution": "Skole eller institution",
+              "klassetrin": "Klassetrin", "kommune": "Betalingskommune"}
+
+
+@dataclass
+class Forslag:
+    fil: str
+    go_vaerdi: str
+    gammel: str
+    ny: str
+    navn: str
+    status: str
+    bemaerkning: str = ""
+
+
+def _vaelg(kandidater: list[str], gammel: str) -> tuple[str, str]:
+    unikke = sorted(set(kandidater))
+    if not unikke:
+        return gammel, IKKE_FUNDET
+    if len(unikke) > 1:
+        return gammel, TVETYDIG
+    return unikke[0], (UAENDRET if unikke[0] == gammel else AENDRET)
+
+
+def forslag(kontrol: Kontrol, mappe: Path) -> tuple[list[Forslag], dict[str, Forslag]]:
+    """(rækkeforslag til mapping/*.csv, forslag til værdilisternes id'er)."""
+    ud: list[Forslag] = []
+
+    def efter_navn(fil: str, operation: str) -> None:
+        sbsys = [(str(_id(r)), _navn(r)) for r in kontrol.liste(operation)]
+        for r in _laes(mappe / f"{fil}.csv"):
+            if r.get("handling") != "map" or not (r.get("sbsys_tekst") or "").strip():
+                continue
+            ny, status = _vaelg([i for i, n in sbsys if navn_passer(n, r["sbsys_tekst"])],
+                                r["sbsys_vaerdi"])
+            ud.append(Forslag(fil, r["go_vaerdi"], r["sbsys_vaerdi"], ny, r["sbsys_tekst"],
+                              status))
+
+    efter_navn("sagsskabelon", "hent_skabeloner")
+    efter_navn("sagsstatus", "hent_statusser")
+    efter_navn("dokumentkategori", "hent_dokumentarter")
+    efter_navn("afdeling", "hent_afdelinger")
+
+    # Kataloget: tilbuddet findes på navn, og paragraf og foranstaltning tages
+    # fra dets plads i træet, så de tre altid passer sammen.
+    stier: dict[str, list[tuple[str, str, str]]] = {}
+    for p in kontrol.hent("hent_katalog", kontrol.k.bu_klient) or []:
+        for f in (p or {}).get("foranstaltninger") or []:
+            for t in f.get("tilbuds") or []:
+                stier.setdefault(norm(t.get("navn")), []).append(
+                    (str(p.get("id")), str(f.get("id")), str(t.get("id"))))
+    tilbud = {r["go_vaerdi"]: r for r in _laes(mappe / "tilbud.csv") if r.get("handling") == "map"}
+    andre = {fil: {r["go_vaerdi"]: r for r in _laes(mappe / f"{fil}.csv")}
+             for fil in ("paragraf", "foranstaltning")}
+    for typen, r in sorted(tilbud.items()):
+        traef = sorted(set(stier.get(norm(r["sbsys_tekst"]), [])))
+        for nr, fil in enumerate(("paragraf", "foranstaltning", "tilbud")):
+            raekke = r if fil == "tilbud" else andre[fil].get(typen)
+            if raekke is None:
+                continue
+            gammel = raekke["sbsys_vaerdi"]
+            ny, status = _vaelg([t[nr] for t in traef], gammel) if len(traef) <= 1 \
+                else (gammel, TVETYDIG)
+            ud.append(Forslag(fil, typen, gammel, ny, r["sbsys_tekst"], status,
+                              "fra tilbuddets plads i kataloget"))
+
+    # Værdilisternes id'er (konstanten SBSYS_LISTE_ID i vaerdimapning.py).
+    from .vaerdimapning import SBSYS_LISTE_ID
+
+    typer = [t for t in kontrol.hent("hent_tilbudfelttyper", kontrol.k.bu_klient) or []
+             if isinstance(t, dict) and t.get("aktiv", True)]
+    lister: dict[str, Forslag] = {}
+    for liste, feltnavn in LISTE_FELT.items():
+        gammel = str(SBSYS_LISTE_ID.get(liste, ""))
+        ny, status = _vaelg([str(t["tilbudFeltVaerdiListeId"]) for t in typer
+                             if norm(t.get("navn")) == norm(feltnavn)
+                             and t.get("tilbudFeltVaerdiListeId") is not None], gammel)
+        lister[liste] = Forslag("vaerdimapning.SBSYS_LISTE_ID", liste, gammel, ny,
+                                f"feltet '{feltnavn}'", status)
+    return ud, lister
+
+
+def _laes(sti: Path) -> list[dict[str, str]]:
+    if not sti.exists():
+        return []
+    with sti.open(encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f, delimiter=";"))
+
+
+def skriv_forslag(forslagene: list[Forslag], mappe: Path) -> dict[str, int]:
+    """Ret sbsys_vaerdi i mapping/*.csv for de ÆNDREDE rækker. Andre linjer
+    skrives byte for byte som de var, med filens egne linjeskift."""
+    import io
+
+    aendringer: dict[str, dict[str, str]] = {}
+    for f in forslagene:
+        if f.status == AENDRET:
+            aendringer.setdefault(f.fil, {})[f.go_vaerdi] = f.ny
+    talt: dict[str, int] = {}
+    for fil, nye in aendringer.items():
+        sti = mappe / f"{fil}.csv"
+        raw = sti.read_bytes()
+        bom = raw.startswith(b"\xef\xbb\xbf")
+        tekst = raw.decode("utf-8-sig")
+        linjer = tekst.splitlines(keepends=True)
+        hoved = next(csv.reader([linjer[0]], delimiter=";"))
+        i_go, i_sbsys = hoved.index("go_vaerdi"), hoved.index("sbsys_vaerdi")
+        ud, antal = [linjer[0]], 0
+        for linje in linjer[1:]:
+            indhold = linje.rstrip("\r\n")
+            slut = linje[len(indhold):]
+            felter = next(csv.reader([indhold], delimiter=";")) if indhold else []
+            if len(felter) > i_sbsys and felter[i_go] in nye:
+                felter[i_sbsys] = nye[felter[i_go]]
+                buf = io.StringIO()
+                csv.writer(buf, delimiter=";", lineterminator="").writerow(felter)
+                ud.append(buf.getvalue() + slut)
+                antal += 1
+            else:
+                ud.append(linje)
+        sti.write_bytes((b"\xef\xbb\xbf" if bom else b"") + "".join(ud).encode("utf-8"))
+        talt[fil] = antal
+    return talt
