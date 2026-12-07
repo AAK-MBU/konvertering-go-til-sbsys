@@ -487,8 +487,10 @@ SELECT
     n.[Indholdstype],
     n.[Ydelse],
     n.[Bevillingstype],
-    TRY_CONVERT(DATETIME2(3), n.[Fra], 105),
-    TRY_CONVERT(DATETIME2(3), n.[Til], 105),
+    /* NULLIF: en tom tekst ('') bliver ellers 01-01-1900 i SQL Server. En tom
+       Til skal vaere tom i SBSYS ogsaa (07-12-2026) - loaderen sender den saa ikke. */
+    TRY_CONVERT(DATETIME2(3), NULLIF(LTRIM(RTRIM(n.[Fra])), ''), 105),
+    TRY_CONVERT(DATETIME2(3), NULLIF(LTRIM(RTRIM(n.[Til])), ''), 105),
     /* Timer staar som timer:minutter ("7:30"). Om 4:45 er 4,75 eller 4,45
        timer, er ikke afgjort (17-11-2026). Lades tom; vaerdien er bevaret
        i raa_json. */

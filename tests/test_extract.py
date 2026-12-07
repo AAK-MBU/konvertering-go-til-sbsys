@@ -27,19 +27,25 @@ def _kode() -> str:
 
 
 def test_fra_og_til_konverteres_med_dansk_datoformat():
-    # (?:[^()]|\(\d+\)) tillader DATETIME2(3) inde i kaldet. Uden det så
-    # testen kun nogle af konverteringerne og overså periodekolonnerne.
-    # To er periode_start og periode_slut. (Den gamle indsatsnøgle havde
-    # tre mere; fingeraftrykket 17-11-2026 bruger teksten som den står.)
-    konverteringer = re.findall(
-        r"TRY_CONVERT\((?:[^()]|\(\d+\))*?\[(?:Fra|Til)\](?:[^()]|\(\d+\))*?\)", _kode())
+    # Linje for linje: konverteringen af Fra/Til står på én linje hver, og
+    # et regex over hele kaldet kan ikke se igennem NULLIF(LTRIM(RTRIM(..))).
+    konverteringer = [linje.strip() for linje in _kode().splitlines()
+                      if "TRY_CONVERT" in linje and re.search(r"\[(?:Fra|Til)\]", linje)]
     assert len(konverteringer) >= 2, (
         f"fandt kun {len(konverteringer)} konverteringer af Fra/Til — er mønsteret ændret?")
-    uden_stil = [k for k in konverteringer if not re.search(r",\s*105\s*\)$", k)]
+    uden_stil = [k for k in konverteringer if not re.search(r",\s*105\s*\),?$", k)]
     assert not uden_stil, (
         f"Fra/Til konverteres uden stil 105 (dd-mm-aaaa): {uden_stil}. Serveren "
         f"er mdy, så dag og måned byttes lydløst om."
     )
+
+
+def test_tom_fra_og_til_bliver_null_ikke_1900():
+    """En tom tekst bliver 01-01-1900 i SQL Server. En tom Til skal være tom
+    i SBSYS (07-12-2026), så den skal være NULL i stg.indsats."""
+    kode = _kode()
+    for kolonne in ("Fra", "Til"):
+        assert f"NULLIF(LTRIM(RTRIM(n.[{kolonne}])), '')" in kode, kolonne
 
 
 def test_dokumentstien_bygges_af_sagsid_og_dokumentid():
