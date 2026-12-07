@@ -566,6 +566,13 @@ def _parser() -> argparse.ArgumentParser:
     status.add_argument("--noegle", default=None,
                         help="Vis ét objekt: hvad blev det til i SBSYS, og hvornår")
     under.add_parser("selvtest", help="Kontrollér konfiguration og forbindelser")
+    kon = under.add_parser(
+        "kontroller", help="Kontrollér ALLE id'er og navne konverteringen bruger mod SBSYS "
+                           "(kun læsning)")
+    kon.add_argument("--brugere", action="store_true",
+                     help="Tjek også at sagsbehandlernes/systembrugernes AZ-identer findes "
+                          "som brugere (~1.100 opslag; kun antal vises)")
+    kon.add_argument("--ud", type=Path, default=Path("rapporter/kontrol-prod.csv"))
     return p
 
 
@@ -777,6 +784,9 @@ def _udfoer(args, settings: Settings) -> int:
 
     if args.kommando == "spec":
         return _spec(settings, args)
+
+    if args.kommando == "kontroller":
+        return _kontroller(settings, args)
 
     if args.kommando == "selvtest":
         return _selvtest(settings)
@@ -1894,6 +1904,27 @@ def _kontroller_maal(db: Database, settings: Settings, objekt_type: str,
             log.warning("%s", linje)
         return
     raise KonverteringsFejl(besked)
+
+
+def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
+    """Alle id'er og navne mod SBSYS. Kun læsning — se kontroller.py."""
+    from . import kontroller as ko
+
+    kontekst = byg_kontekst(settings)
+    try:
+        raekker = ko.Kontrol(kontekst).alt(MAPPING_MAPPE, brugere=args.brugere)
+    finally:
+        kontekst.klient.luk()
+    ud = ko.skriv(raekker, args.ud)
+    statusser = [ko.FEJL, ko.MANGLER, ko.AFVIGER, ko.INFO, ko.OK]
+    print(f"\n{'område':20}" + "".join(f"{s:>9}" for s in statusser))
+    for omraade, c in ko.opsummering(raekker).items():
+        print(f"{omraade:20}" + "".join(f"{c.get(s, 0):>9}" for s in statusser))
+    problemer = sum(1 for r in raekker if r.status in (ko.FEJL, ko.MANGLER, ko.AFVIGER))
+    print(f"\n{problemer} problemer. Hele rapporten (problemer øverst): {ud}")
+    if not args.brugere:
+        print("Brugerne er ikke tjekket. Tilføj --brugere (tager et par minutter).")
+    return 1 if problemer else 0
 
 
 def _selvtest(settings: Settings) -> int:
