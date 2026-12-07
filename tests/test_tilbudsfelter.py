@@ -377,3 +377,20 @@ def test_sagsbehandler_findes_paa_az_i_valgmulighedens_navn():
         t.MULIGHEDER[103] = gammel
     assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 640}]
     assert not u.advarsler
+
+
+def test_az_i_go_vaerdien_bruges_foer_noegletabellen():
+    """Indsatsens GO-stavemåde er ikke nødvendigvis den samme som sagens, men
+    AZ-identen i værdien er (som sagens sagsbehandler)."""
+    import tests.test_tilbudsfelter as t
+    gammel = t.MULIGHEDER[103]
+    t.MULIGHEDER[103] = [{"id": 640, "vaerdiMulighed": "Fornavn Efternavn (az12345)", "aktiv": True}]
+    try:
+        k = _kodelister()
+        m = Kodelister(k._poster, {}, {"En Anden": ("az99999", "En Anden")})
+        katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+        u = byg_feltvaerdier(katalog, m, "Psykolog", 1,
+                             {"Sagsbehandler": "F. Efternavn (AZ12345)"})
+    finally:
+        t.MULIGHEDER[103] = gammel
+    assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 640}]

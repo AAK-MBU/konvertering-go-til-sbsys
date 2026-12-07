@@ -96,6 +96,7 @@ class TilbudsfeltKatalog:
         self._felter: dict[int, list[Felt]] = {}
         self._muligheder: dict[int, list[dict[str, Any]]] = {}
         self._eksterne: dict[int, str] | None = None
+        self._az_indeks: dict[int, dict[str, list[dict[str, Any]]]] = {}
 
     def _hent(self, navn: str, **sti: Any) -> Any:
         op = self._e.operation(navn, **sti)
@@ -132,6 +133,17 @@ class TilbudsfeltKatalog:
                 m for m in self._hent("hent_vaerdilistemuligheder", liste_id=liste_id)
                 if isinstance(m, dict)]
         return self._muligheder[liste_id]
+
+    def az_indeks(self, liste_id: int) -> dict[str, list[dict[str, Any]]]:
+        """AZ-ident -> listens valgmuligheder med den AZ i navnet ("Navn (az)").
+        Bygges én gang pr. liste, ikke pr. indsats."""
+        if liste_id not in self._az_indeks:
+            indeks: dict[str, list[dict[str, Any]]] = {}
+            for m in self.muligheder(liste_id):
+                for az in az_i_navn(m.get("vaerdiMulighed")):
+                    indeks.setdefault(az, []).append(m)
+            self._az_indeks[liste_id] = indeks
+        return self._az_indeks[liste_id]
 
     def eksterne_noegler(self) -> dict[int, str]:
         """Valgmulighed -> ekstern nøgle (fx AZ-ident i DWH-lister). Tom i både
@@ -291,13 +303,19 @@ def az_i_navn(navn: Any) -> set[str]:
     return {a.casefold() for a in _AZ_ALENE.findall(str(navn or ""))}
 
 
-def find_paa_az(katalog, muligheder: list[dict[str, Any]], az: str) -> list[dict[str, Any]]:
+def find_paa_az(katalog, muligheder: list[dict[str, Any]], az: str,
+                liste_id: int | None = None) -> list[dict[str, Any]]:
     """Valgmulighederne for en AZ-ident: på den eksterne nøgle, ellers på
-    AZ-identen i navnet."""
+    AZ-identen i navnet (via et indeks bygget én gang pr. liste)."""
     az = az.strip().casefold()
     eksterne = katalog.eksterne_noegler()
-    traef = [m for m in muligheder if eksterne.get(int(m.get("id", -1))) == az]
-    return traef or [m for m in muligheder if az in az_i_navn(m.get("vaerdiMulighed"))]
+    traef = [m for m in muligheder if eksterne.get(int(m.get("id", -1))) == az] \
+        if eksterne else []
+    if traef:
+        return traef
+    if liste_id is not None and hasattr(katalog, "az_indeks"):
+        return list(katalog.az_indeks(liste_id).get(az, []))
+    return [m for m in muligheder if az in az_i_navn(m.get("vaerdiMulighed"))]
 SYSTEMKONTO_STANDARDNAVN = "MBU Systemkonto"
 
 
@@ -320,9 +338,11 @@ def systemkonto_valg(katalog, muligheder: list[dict[str, Any]]) -> list[dict[str
 def _sagsbehandler(katalog, kodelister, raa: str, felt: Felt, advar) -> dict[str, Any] | None:
     """Indsatsens Sagsbehandler-felt ud fra sagsbehandler-nøgletabellen (07-12-2026).
 
-    GO-stavemåde -> AZ-ident -> valgmuligheden med den eksterne nøgle (LIS
-    opretter ALLE værdierne fra tabellen). Uden ekstern nøgle: på navnet,
-    men kun hvis præcis én har det.
+    Samme rækkefølge som sagens sagsbehandler: AZ-identen i GO-værdien selv,
+    ellers GO-stavemåde -> nøgletabellen -> AZ-ident. Valgmuligheden findes
+    på AZ-identen (ekstern nøgle, ellers "Navn (az)" i navnet), ellers på
+    navnet hvis præcis én har det. Valgmulighedens id er listens EGET id —
+    aldrig brugerens id i SBSYS.
 
     Står stavemåden ikke i tabellen, eller findes personen ikke i listen:
     vores egen bruger (MBU-systemkontoen), som på sagen. Findes den heller
@@ -334,10 +354,18 @@ def _sagsbehandler(katalog, kodelister, raa: str, felt: Felt, advar) -> dict[str
         aktive = [m for m in traef if m.get("aktiv", True)] or traef
         return {"tilbudFeltVaerdiListeMulighedId": int(aktive[0]["id"])}
 
+    # 1. AZ-identen står i selve GO-værdien ("Navn (az12345)") — som på sagen.
+    go_az = _az_ident(raa)
+    if go_az:
+        traef = find_paa_az(katalog, muligheder, go_az, int(felt.liste_id))
+        if traef:
+            aktive = [m for m in traef if m.get("aktiv", True)] or traef
+            return {"tilbudFeltVaerdiListeMulighedId": int(aktive[0]["id"])}
+    # 2. GO-stavemåden i nøgletabellen -> AZ-ident.
     hit = kodelister.sagsbehandler(raa)
     if hit:
         az, navn = hit
-        traef = find_paa_az(katalog, muligheder, az)
+        traef = find_paa_az(katalog, muligheder, az, int(felt.liste_id))
         if not traef and navn:
             ens = [m for m in muligheder
                    if str(m.get("vaerdiMulighed") or "").strip().casefold() == navn.casefold()]
