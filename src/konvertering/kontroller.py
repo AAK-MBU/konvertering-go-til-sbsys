@@ -223,11 +223,15 @@ class Kontrol:
                 self.tilfoej("tilbudsfelt", r["go_vaerdi"], feltnavn, "", AFVIGER,
                              f"typen '{typen}' har intet tilbud i mappingen")
                 continue
-            traef = [f for f in self.katalog.felter(tid) if norm(f.navn) == norm(feltnavn)]
+            felter = self.katalog.felter(tid)
+            traef = [f for f in felter if norm(f.navn) == norm(feltnavn)]
+            # Mangler feltet, vises tilbuddets faktiske felter, så et nyt navn
+            # (fx "Sagsbehandler" i stedet for "Sagsbehandler_") kan ses direkte.
             self.tilfoej("tilbudsfelt", r["go_vaerdi"], feltnavn,
                          f"{len(traef)} aktive felter" if traef else "",
                          OK if len(traef) == 1 else (MANGLER if not traef else AFVIGER),
-                         "" if traef else f"tilbud {tid} har intet aktivt felt med det navn")
+                         "" if traef else f"tilbud {tid} har intet aktivt felt med det navn. "
+                         f"Tilbuddets felter: {', '.join(sorted(f.navn for f in felter))}")
 
     def tilbudsfeltvaerdier(self) -> None:
         # GO-kolonne -> de lister feltet (på tværs af typer) peger på.
