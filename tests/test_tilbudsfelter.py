@@ -269,3 +269,94 @@ def test_to_mapninger_der_kun_afviger_i_store_og_smaa_bogstaver_gaettes_ikke():
                          {"Indstillingsaarsag": "XXXTILFLYTTER"})
     assert u.felt_vaerdier == []
     assert "valgmulighed" in u.advarsler[0].besked
+
+
+# --- nøgletabellen er sandheden for de LIS-styrede lister (07-12-2026) ----------
+
+def _med_noegletabel(vaerdilister: dict, **poster) -> Kodelister:
+    k = _kodelister()
+    return Kodelister({**k._poster, **{("tilbudsfeltvaerdi", g): Opslag(v, "map")
+                                       for g, v in poster.items()}}, vaerdilister)
+
+
+def test_noegletabellen_vinder_over_en_gammel_kodelisteraekke():
+    """Hårup-Elev: en forældet række i map.kodeliste pegede på et navn SBSYS
+    ikke har, mens nøgletabellens navn (som LIS havde oprettet) findes."""
+    m = _med_noegletabel({("Indstillingsaarsag", "16 Gammel"): "Følgeskab"},
+                         **{"Indstillingsaarsag|16 Gammel": "Findes ikke"})
+    katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+    u = byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Indstillingsaarsag": "16 Gammel"})
+    assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 615}]
+    assert not u.advarsler
+
+
+def test_noegletabellens_navn_der_ikke_er_oprettet_endnu_giver_advarsel():
+    m = _med_noegletabel({("Indstillingsaarsag", "Ny"): "Ikke oprettet af LIS"})
+    katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+    u = byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Indstillingsaarsag": "Ny"})
+    assert u.felt_vaerdier == []
+    assert "nøgletabellens værdi findes ikke" in u.advarsler[0].besked
+
+
+def test_uden_raekke_i_noegletabellen_bruges_kodelisten_som_foer():
+    m = _med_noegletabel({})
+    katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+    u = byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Indstillingsaarsag": "xxxTilflytter"})
+    assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 613}]
+
+
+# --- indsatsens Sagsbehandler-felt følger sagsbehandler-nøgletabellen (07-12-2026) --
+
+SYSTEM = {"id": 700, "vaerdiMulighed": "MBU Systemkonto", "aktiv": True}
+
+
+def _sb(go: str, tabel: dict, eksterne=None, med_system=True):
+    import tests.test_tilbudsfelter as t
+    gammel = t.MULIGHEDER[103]
+    t.MULIGHEDER[103] = gammel + ([SYSTEM] if med_system else [])
+    try:
+        k = _kodelister()
+        m = Kodelister(k._poster, {}, tabel)
+        katalog = TilbudsfeltKatalog(Klient(eksterne=eksterne), Endpoints())
+        return byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Sagsbehandler": go})
+    finally:
+        t.MULIGHEDER[103] = gammel
+
+
+def test_sagsbehandler_findes_via_az_i_noegletabellen():
+    u = _sb("F. Efternavn", {"F. Efternavn": ("az12345", "Andet Navn")},
+            eksterne=[{"tilbudFeltVaerdiListeMulighedId": 608, "externalKey": "AZ12345"}])
+    assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 608}]
+    assert not u.advarsler
+
+
+def test_sagsbehandler_findes_paa_navnet_naar_listen_ingen_noegler_har():
+    u = _sb("F. Efternavn", {"F. Efternavn": ("az12345", "Fornavn Efternavn")})
+    assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 608}]
+
+
+def test_sagsbehandler_uden_for_noegletabellen_bliver_vores_egen_bruger():
+    u = _sb("Ukendt Person", {"F. Efternavn": ("az12345", "Fornavn Efternavn")})
+    assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 700}]
+    assert "står ikke i nøgletabellen" in u.advarsler[0].besked
+    assert u.advarsler[0].vaerdi is None, "personens navn logges aldrig"
+
+
+def test_sagsbehandler_der_ikke_er_i_listen_bliver_vores_egen_bruger():
+    u = _sb("F. Efternavn", {"F. Efternavn": ("az99999", "Findes Ikke")})
+    assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 700}]
+
+
+def test_vores_bruger_findes_paa_login_som_ekstern_noegle(monkeypatch):
+    monkeypatch.setenv("SBSYS_USERNAME", "svc_test")
+    u = _sb("Ukendt", {"Anden": ("az11111", "Anden")}, med_system=False,
+            eksterne=[{"tilbudFeltVaerdiListeMulighedId": 608, "externalKey": "SVC_TEST"}])
+    assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 608}]
+
+
+def test_uden_vores_bruger_i_listen_udelades_feltet(monkeypatch):
+    monkeypatch.delenv("SBSYS_USERNAME", raising=False)
+    u = _sb("Ukendt Person", {"F. Efternavn": ("az12345", "Fornavn Efternavn")},
+            med_system=False)
+    assert u.felt_vaerdier == []
+    assert "findes ikke i listen" in u.advarsler[0].besked

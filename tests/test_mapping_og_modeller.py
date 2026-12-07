@@ -275,3 +275,30 @@ def test_dokumentmodellen_baerer_kladdeflaget():
     d = Dokument(kilde_noegle="X", sag_noegle="S", titel="T")
     assert d.er_kladde is False
     assert Dokument(kilde_noegle="X", sag_noegle="S", titel="T", er_kladde=True).er_kladde
+
+
+def test_foraeldede_raekker_findes_men_ikke_pladsholdere_og_testraekker(tmp_path):
+    from types import SimpleNamespace
+
+    from konvertering.mapping import TESTMAERKE, foraeldede
+
+    (tmp_path / "tilbud.csv").write_text(
+        "liste;go_vaerdi;go_tekst;sbsys_vaerdi;sbsys_tekst;handling;kommentar;godkendt_af;"
+        "godkendt_dato\ntilbud;Psykolog;;9;Psykolog;map;;;\n", encoding="utf-8")
+    db_raekker = [
+        {"kodeliste_id": 1, "liste": "tilbud", "go_vaerdi": "Psykolog", "sbsys_vaerdi": "9",
+         "handling": "map"},
+        {"kodeliste_id": 2, "liste": "tilbudsfeltvaerdi", "go_vaerdi": "Betalingssted|16 X",
+         "sbsys_vaerdi": "X", "handling": "map"},                       # forældet
+        {"kodeliste_id": 3, "liste": "kle", "go_vaerdi": "17.01", "sbsys_vaerdi": None,
+         "handling": "map"},                                            # pladsholder
+    ]
+    seen = {}
+
+    def hent_alle(sql, *p):
+        seen["p"] = p
+        return db_raekker
+
+    gamle = foraeldede(SimpleNamespace(hent_alle=hent_alle), tmp_path)
+    assert [r["kodeliste_id"] for r in gamle] == [2]
+    assert seen["p"] == (f"{TESTMAERKE}%",), "testmiljøets rækker filtreres fra i SQL'en"

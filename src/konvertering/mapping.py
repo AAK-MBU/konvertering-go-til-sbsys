@@ -45,8 +45,26 @@ class Kodelister:
     pr. objekt ville koste millioner af roundtrips på en fuld konvertering.
     """
 
-    def __init__(self, poster: dict[tuple[str, str], Opslag]) -> None:
+    def __init__(self, poster: dict[tuple[str, str], Opslag],
+                 vaerdilister: dict[tuple[str, str], str] | None = None,
+                 sagsbehandlere: dict[str, tuple[str, str]] | None = None) -> None:
         self._poster = poster
+        # Nøgletabellen (map.vaerdilistemulighed) for de LIS-styrede lister:
+        # (GO-kolonne, GO-værdi) -> valgmulighedens navn i SBSYS.
+        self._vaerdilister = vaerdilister or {}
+        # Sagsbehandler-nøgletabellen: GO-stavemåde -> (AZ-ident, navn).
+        self._sagsbehandlere = sagsbehandlere or {}
+
+    def sagsbehandler(self, go_vaerdi: str | None) -> tuple[str, str] | None:
+        """(AZ-ident, navn) for GO's stavemåde, eller None hvis den ikke står
+        i nøgletabellen (så bruges MBU-systemkontoen)."""
+        if go_vaerdi is None:
+            return None
+        return self._sagsbehandlere.get(str(go_vaerdi).strip())
+
+    @property
+    def har_sagsbehandlere(self) -> bool:
+        return bool(self._sagsbehandlere)
 
     @classmethod
     def fra_db(cls, db: Database) -> Kodelister:
@@ -58,7 +76,14 @@ class Kodelister:
             for r in raekker
         }
         log.info("Indlæste %d mapping-poster", len(poster))
-        return cls(poster)
+        return cls(poster, laes_vaerdilister(db), laes_sagsbehandlere(db))
+
+    def vaerdiliste_navn(self, go_kolonne: str, go_vaerdi: str | None) -> str | None:
+        """Nøgletabellens navn for GO-værdien i en LIS-styret liste, eller None
+        hvis kolonnen/værdien ikke står i nøgletabellen."""
+        if go_vaerdi is None:
+            return None
+        return self._vaerdilister.get((go_kolonne, str(go_vaerdi).strip()))
 
     def slaa_op(self, liste: str, go_vaerdi: str | None, *, paakraevet: bool = True) -> str | None:
         """Oversæt én værdi.
@@ -122,6 +147,44 @@ TESTMAPPE = "testmiljoe"
 TESTMAERKE = "TESTMILJØ"
 
 
+# De lister nøgletabellen er SANDHEDEN for (07-12-2026). Konverteringen slår
+# GO-kolonne + GO-værdi op her først, uanset status: LIS opretter værdierne
+# i SBSYS ud fra tabellen, så navnet her er det SBSYS har (eller får).
+# Sagsbehandler og systembruger er ikke med: de er brugere, ikke valgmuligheder.
+NOEGLETABEL_LISTER = ("bevillingssted", "institution", "klassetrin", "kommune")
+
+
+def laes_vaerdilister(db: Database) -> dict[tuple[str, str], str]:
+    try:
+        raekker = db.hent_alle(
+            "SELECT go_feltnavn, go_feltvaerdi, vaerdimulighed_navn FROM map.vaerdilistemulighed "
+            f"WHERE liste IN ({', '.join('?' * len(NOEGLETABEL_LISTER))}) "
+            "AND vaerdimulighed_navn IS NOT NULL", *NOEGLETABEL_LISTER)
+    except Exception as e:  # noqa: BLE001 — tabellen findes ikke i en tom database
+        log.warning("Nøgletabellen kunne ikke læses (%s) - værdilisterne slås op som før", e)
+        return {}
+    ud = {(str(r["go_feltnavn"]).strip(), str(r["go_feltvaerdi"]).strip()):
+          str(r["vaerdimulighed_navn"]).strip() for r in raekker}
+    log.info("Indlæste %d værdier fra nøgletabellen", len(ud))
+    return ud
+
+
+def laes_sagsbehandlere(db: Database) -> dict[str, tuple[str, str]]:
+    """Sagsbehandler-nøgletabellen (liste sagsbehandler): GO-stavemåde ->
+    (AZ-ident, navn). Kun løste rækker står i den (27-11-2026)."""
+    try:
+        raekker = db.hent_alle(
+            "SELECT go_feltvaerdi, vaerdimulighed_external_key, vaerdimulighed_navn "
+            "FROM map.vaerdilistemulighed WHERE liste = 'sagsbehandler' "
+            "AND vaerdimulighed_external_key IS NOT NULL")
+    except Exception as e:  # noqa: BLE001
+        log.warning("Sagsbehandler-nøgletabellen kunne ikke læses (%s)", e)
+        return {}
+    return {str(r["go_feltvaerdi"]).strip(): (str(r["vaerdimulighed_external_key"]).strip(),
+                                              str(r["vaerdimulighed_navn"] or "").strip())
+            for r in raekker}
+
+
 def indlaes_mapping(db: Database, mappe: Path, miljoe: str) -> int:
     """Indlæs kodelisterne til det miljø kørslen er sat op til (KONV_MILJOE).
 
@@ -148,6 +211,39 @@ def indlaes_mapping(db: Database, mappe: Path, miljoe: str) -> int:
     if slaaet_fra:
         log.warning("%d testmiljø-rækker deaktiveret (miljø: %s)", slaaet_fra, miljoe)
     return antal
+
+
+def foraeldede(db: Database, mappe: Path) -> list[dict]:
+    """Aktive rækker i map.kodeliste der ikke står i mapping/*.csv.
+
+    `mapping load` tilføjer og opdaterer, men sletter aldrig. En række der er
+    fjernet fra en fil, bliver derfor stående — og bruges stadig (set
+    07-12-2026: en gammel Hårup-Elev-række overstyrede nøgletabellen).
+
+    Ikke med: extract'ets pladsholdere ("venter på mapping": sbsys_vaerdi
+    tom og handling map) og testmiljøets rækker.
+    """
+    i_filerne: set[tuple[str, str]] = set()
+    for fil in sorted(mappe.glob("*.csv")):
+        with fil.open(encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f, delimiter=";"):
+                i_filerne.add((fil.stem, (r.get("go_vaerdi") or "").strip()))
+    raekker = db.hent_alle(
+        "SELECT kodeliste_id, liste, go_vaerdi, sbsys_vaerdi, handling FROM map.kodeliste "
+        "WHERE gyldig = 1 AND (kommentar IS NULL OR kommentar NOT LIKE ?)", f"{TESTMAERKE}%")
+    return [r for r in raekker
+            if (r["liste"], (r["go_vaerdi"] or "").strip()) not in i_filerne
+            and not (r["sbsys_vaerdi"] is None and (r["handling"] or "map") == "map")]
+
+
+def ryd_foraeldede(db: Database, mappe: Path) -> list[dict]:
+    """Deaktivér (gyldig = 0) de forældede rækker. Intet slettes; kommer en
+    række tilbage i en fil, gør næste `mapping load` den aktiv igen."""
+    gamle = foraeldede(db, mappe)
+    for r in gamle:
+        db.udfoer("UPDATE map.kodeliste SET gyldig = 0 WHERE kodeliste_id = ?",
+                  r["kodeliste_id"])
+    return gamle
 
 
 def aktive_testvaerdier(db: Database) -> int:

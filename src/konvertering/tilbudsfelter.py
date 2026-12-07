@@ -37,6 +37,7 @@ advarsel — den afviser aldrig indsatsen.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -281,6 +282,66 @@ def _vaerdi_noegle(kodelister: Any, kolonne: str, raa: str) -> str:
     return f"{kolonne}|{ens[0]}" if len(ens) == 1 else noegle
 
 
+SAGSBEHANDLER_KOLONNE = "Sagsbehandler"
+SYSTEMKONTO_STANDARDNAVN = "MBU Systemkonto"
+
+
+def systemkonto_valg(katalog, muligheder: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Vores egen bruger (konverteringens login) som valgmulighed i SBSYS'
+    sagsbehandler-liste: på den eksterne nøgle (SBSYS_USERNAME), ellers på
+    navnet (KONV_SYSTEMKONTO_NAVN, standard "MBU Systemkonto"). Den står IKKE
+    i nøgletabellen og slås derfor kun op i SBSYS."""
+    login = (os.environ.get("SBSYS_USERNAME") or "").strip().casefold()
+    if login:
+        eksterne = katalog.eksterne_noegler()
+        paa_login = [m for m in muligheder if eksterne.get(int(m.get("id", -1))) == login]
+        if paa_login:
+            return paa_login
+    navn = (os.environ.get("KONV_SYSTEMKONTO_NAVN") or SYSTEMKONTO_STANDARDNAVN).strip().casefold()
+    return [m for m in muligheder
+            if str(m.get("vaerdiMulighed") or "").strip().casefold() == navn]
+
+
+def _sagsbehandler(katalog, kodelister, raa: str, felt: Felt, advar) -> dict[str, Any] | None:
+    """Indsatsens Sagsbehandler-felt ud fra sagsbehandler-nøgletabellen (07-12-2026).
+
+    GO-stavemåde -> AZ-ident -> valgmuligheden med den eksterne nøgle (LIS
+    opretter ALLE værdierne fra tabellen). Uden ekstern nøgle: på navnet,
+    men kun hvis præcis én har det.
+
+    Står stavemåden ikke i tabellen, eller findes personen ikke i listen:
+    vores egen bruger (MBU-systemkontoen), som på sagen. Findes den heller
+    ikke i listen, udelades feltet med en advarsel.
+    """
+    muligheder = katalog.muligheder(int(felt.liste_id))
+
+    def valg(traef: list[dict[str, Any]]) -> dict[str, Any]:
+        aktive = [m for m in traef if m.get("aktiv", True)] or traef
+        return {"tilbudFeltVaerdiListeMulighedId": int(aktive[0]["id"])}
+
+    hit = kodelister.sagsbehandler(raa)
+    if hit:
+        az, navn = hit
+        eksterne = katalog.eksterne_noegler()
+        traef = [m for m in muligheder if eksterne.get(int(m.get("id", -1))) == az.casefold()]
+        if not traef and navn:
+            ens = [m for m in muligheder
+                   if str(m.get("vaerdiMulighed") or "").strip().casefold() == navn.casefold()]
+            traef = ens if len(ens) == 1 else []
+        if traef:
+            return valg(traef)
+        grund = "sagsbehandleren findes ikke i SBSYS' liste"
+    else:
+        grund = "sagsbehandleren står ikke i nøgletabellen"
+    system = systemkonto_valg(katalog, muligheder)
+    if len(system) == 1:
+        advar(f"'{felt.navn}': {grund} - MBU-systemkontoen bruges")
+        return valg(system)
+    advar(f"'{felt.navn}': {grund}, og MBU-systemkontoen findes "
+          f"{'ikke' if not system else f'{len(system)} gange'} i listen - feltet udelades")
+    return None
+
+
 def _omsaet(katalog, kodelister, kolonne, raa, felt: Felt, advar) -> dict[str, Any] | None:
     type_ = felt.vaerdi_type.casefold()
     if type_ == "datetime":
@@ -306,6 +367,21 @@ def _omsaet(katalog, kodelister, kolonne, raa, felt: Felt, advar) -> dict[str, A
         if felt.liste_id is None:
             advar(f"'{felt.navn}' er et listefelt uden liste")
             return None
+        if kolonne == SAGSBEHANDLER_KOLONNE and getattr(kodelister, "har_sagsbehandlere", False):
+            return _sagsbehandler(katalog, kodelister, raa, felt, advar)
+        # Nøgletabellen først (07-12-2026): for de LIS-styrede lister er dens
+        # navn sandheden, uanset status — LIS opretter netop det navn.
+        nt_navn = kodelister.vaerdiliste_navn(kolonne, raa) \
+            if hasattr(kodelister, "vaerdiliste_navn") else None
+        if nt_navn:
+            muligheder = katalog.muligheder(int(felt.liste_id))
+            traef = [m for m in muligheder if str(m.get("vaerdiMulighed") or "").strip()
+                     .casefold() == nt_navn.casefold()]
+            if not traef:
+                advar(f"'{felt.navn}': nøgletabellens værdi findes ikke i SBSYS' liste endnu")
+                return None
+            aktive = [m for m in traef if m.get("aktiv", True)] or traef
+            return {"tilbudFeltVaerdiListeMulighedId": int(aktive[0]["id"])}
         noegle = _vaerdi_noegle(kodelister, kolonne, raa)
         if kodelister.er_udeladt(VAERDI_LISTE, noegle):
             # Bevidst tomt (handling = ignorer), fx Betalingssted "PPR", der

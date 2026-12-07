@@ -374,7 +374,10 @@ def _parser() -> argparse.ArgumentParser:
                             "Standard: rapporter/oprettede-foer-nulstilling.csv")
 
     mapping = under.add_parser("mapping").add_subparsers(dest="mapping_kommando", required=True)
-    mapping.add_parser("load", help="Indlæs mapping/*.csv i map.kodeliste")
+    m_load = mapping.add_parser("load", help="Indlæs mapping/*.csv i map.kodeliste")
+    m_load.add_argument("--ryd", action="store_true",
+                        help="Deaktivér bagefter rækker i map.kodeliste der ikke længere står "
+                             "i mapping/*.csv (gyldig = 0, intet slettes)")
     m_mangler = mapping.add_parser("mangler", help="Eksportér uafklarede værdier")
     m_mangler.add_argument("--ud", type=Path, default=Path("rapporter/mangler.csv"))
     m_gem = mapping.add_parser(
@@ -680,6 +683,14 @@ def _udfoer(args, settings: Settings) -> int:
         if args.mapping_kommando == "load":
             antal = indlaes_mapping(db, MAPPING_MAPPE, settings.miljoe)
             log.info("Indlæste %d mapping-rækker (miljø: %s)", antal, settings.miljoe)
+            if getattr(args, "ryd", False):
+                from .mapping import ryd_foraeldede
+                gamle = ryd_foraeldede(db, MAPPING_MAPPE)
+                for r in gamle:
+                    # Brugerlisten kan rumme medarbejdernavne: kun listen vises.
+                    vis = "(navn skjult)" if r["liste"] == "bruger" else r["go_vaerdi"]
+                    log.info("Deaktiveret: %s | %s", r["liste"], vis)
+                log.info("%d forældede rækker deaktiveret (gyldig = 0)", len(gamle))
             return 0
         if args.mapping_kommando == "gem":
             talt = skriv_mappe(db, args.ud)

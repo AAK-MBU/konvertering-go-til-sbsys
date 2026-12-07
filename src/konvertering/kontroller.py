@@ -281,16 +281,64 @@ class Kontrol:
             muligheder = self.katalog.muligheder(lid)
             aktive = {norm(m.get("vaerdiMulighed")) for m in muligheder if m.get("aktiv", True)}
             alle = {norm(m.get("vaerdiMulighed")) for m in muligheder}
+            # ALLE rækker, ikke kun de klare (07-12-2026): konverteringen slår
+            # nøgletabellens navn op uanset status, så en værdi LIS endnu ikke
+            # har oprettet, skal ses her.
             raekker = self.k.db.hent_alle(
-                "SELECT DISTINCT vaerdimulighed_navn FROM map.vaerdilistemulighed "
-                "WHERE liste = ? AND status = 'klar'", liste)
+                "SELECT vaerdimulighed_navn, MAX(status) AS status "
+                "FROM map.vaerdilistemulighed WHERE liste = ? "
+                "AND vaerdimulighed_navn IS NOT NULL GROUP BY vaerdimulighed_navn", liste)
             for r in raekker:
                 n = norm(r["vaerdimulighed_navn"])
                 status = OK if n in aktive else (AFVIGER if n in alle else MANGLER)
                 self.tilfoej("vaerdiliste", f"{liste}: {r['vaerdimulighed_navn']}",
-                             "klar i nøgletabellen", status if status != OK else "aktiv i SBSYS",
-                             status, {AFVIGER: "inaktiv i SBSYS",
-                                      MANGLER: "findes ikke i SBSYS"}.get(status, ""))
+                             f"{r['status']} i nøgletabellen",
+                             "aktiv i SBSYS" if status == OK else status, status,
+                             {AFVIGER: "inaktiv i SBSYS",
+                              MANGLER: "findes ikke i SBSYS - LIS har ikke oprettet den endnu"
+                              }.get(status, ""))
+
+    # --- 11b. sagsbehandler-listen (indsatsens felt; kun antal) -------------------
+
+    def sagsbehandlerliste(self) -> None:
+        """Hvor mange af nøgletabellens sagsbehandlere LIS har oprettet i
+        indsatsens Sagsbehandler-liste. Kun antal."""
+        ider = sorted({int(t["tilbudFeltVaerdiListeId"])
+                       for t in self.hent("hent_tilbudfelttyper", self.k.bu_klient) or []
+                       if isinstance(t, dict) and t.get("aktiv", True)
+                       and norm(t.get("navn")) == "sagsbehandler"
+                       and t.get("tilbudFeltVaerdiListeId") is not None})
+        if len(ider) != 1:
+            self.tilfoej("sagsbehandlerliste", "feltet Sagsbehandler", "1 liste",
+                         f"{len(ider)} lister", AFVIGER)
+            return
+        lid = ider[0]
+        muligheder = self.katalog.muligheder(lid)
+        # Vores egen bruger er fallback når GO's sagsbehandler ikke findes. Den
+        # står ikke i nøgletabellen, så den slås op i SBSYS' liste.
+        from .tilbudsfelter import systemkonto_valg
+        egen = systemkonto_valg(self.katalog, muligheder)
+        self.tilfoej("sagsbehandlerliste", f"liste {lid}: vores egen bruger (fallback)",
+                     "præcis 1 valgmulighed", str(len(egen)),
+                     OK if len(egen) == 1 else MANGLER,
+                     "" if len(egen) == 1 else "findes den ikke, bliver feltet tomt for ukendte "
+                     "sagsbehandlere. Findes den under et andet navn: KONV_SYSTEMKONTO_NAVN")
+        noegler = {v for v in self.katalog.eksterne_noegler().values() if v}
+        navne = Counter(norm(m.get("vaerdiMulighed")) for m in muligheder)
+        raekker = self.k.db.hent_alle(
+            "SELECT DISTINCT vaerdimulighed_external_key, vaerdimulighed_navn "
+            "FROM map.vaerdilistemulighed WHERE liste = 'sagsbehandler'")
+        paa_az = sum(1 for r in raekker
+                     if str(r["vaerdimulighed_external_key"] or "").casefold() in noegler)
+        paa_navn = sum(1 for r in raekker
+                       if str(r["vaerdimulighed_external_key"] or "").casefold() not in noegler
+                       and navne.get(norm(r["vaerdimulighed_navn"])) == 1)
+        mangler = len(raekker) - paa_az - paa_navn
+        self.tilfoej("sagsbehandlerliste", f"liste {lid}: nøgletabellens personer",
+                     f"{len(raekker)} personer", f"{paa_az} på AZ, {paa_navn} på navn",
+                     OK if not mangler else MANGLER,
+                     f"{mangler} findes ikke - de får vores egen bruger på indsatsen"
+                     if mangler else "")
 
     # --- 12. brugere (kun antal) -----------------------------------------------
 
@@ -333,6 +381,12 @@ class Kontrol:
         self.tilfoej("mapping", "mapping/*.csv mod map.kodeliste", "ens",
                      f"{afvig} rækker afviger", OK if not afvig else AFVIGER,
                      "kør `konv mapping load`" if afvig else "")
+        # Omvendt: rækker i databasen der ikke (længere) står i filerne.
+        from .mapping import foraeldede
+        gamle = foraeldede(self.k.db, mappe)
+        self.tilfoej("mapping", "map.kodeliste mod mapping/*.csv", "ingen forældede rækker",
+                     f"{len(gamle)} forældede rækker", OK if not gamle else AFVIGER,
+                     "kør `konv mapping load --ryd`" if gamle else "")
 
     # --- samlet ----------------------------------------------------------------
 
@@ -352,6 +406,7 @@ class Kontrol:
         self.koer("tilbudsfelt", self.tilbudsfelter)
         self.koer("tilbudsfeltvaerdi", self.tilbudsfeltvaerdier)
         self.koer("vaerdiliste", self.vaerdilister)
+        self.koer("sagsbehandlerliste", self.sagsbehandlerliste)
         if brugere:
             self.koer("brugere", self.brugere)
         return self.raekker
