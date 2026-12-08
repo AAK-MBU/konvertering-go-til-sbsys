@@ -456,6 +456,19 @@ def vaerdiliste(raekker: list[Raekke]) -> list[dict[str, str]]:
     ]
 
 
+EXCEL_MAKS_FANENAVN = 31
+
+
+def kolonne_for_fane(fane: str) -> str:
+    """Fanens navn -> GO-kolonnen. Excel tillader højst 31 tegn i et fanenavn,
+    så "SkoleEllerDagtilbudVedOprettelse" (32) hedder "...VedOprettels" i
+    arket. En afkortet fane der passer på præcis én kendt kolonne, er den."""
+    if fane in MAALLISTE or len(fane) < EXCEL_MAKS_FANENAVN:
+        return fane
+    kandidater = [k for k in MAALLISTE if k.startswith(fane)]
+    return kandidater[0] if len(kandidater) == 1 else fane
+
+
 def laes_xlsx(sti: Path) -> tuple[dict[str, list[object]], list[str]]:
     """Én fane pr. GO-kolonne, første række er overskriften.
 
@@ -466,7 +479,7 @@ def laes_xlsx(sti: Path) -> tuple[dict[str, list[object]], list[str]]:
 
     bog = openpyxl.load_workbook(sti, read_only=True, data_only=True)
     try:
-        faner = {ark.title: [r[0] for r in ark.iter_rows(min_row=2, values_only=True) if r]
+        faner = {kolonne_for_fane(ark.title): [r[0] for r in ark.iter_rows(min_row=2, values_only=True) if r]
                  for ark in bog.worksheets if ark.title not in UDELADTE_FANER}
         return faner, [navn for navn in bog.sheetnames if navn in UDELADTE_FANER]
     finally:

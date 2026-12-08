@@ -277,3 +277,11 @@ def test_cli_naegter_at_overskrive_det_tidligere_gennemsyn(tmp_path):
     assert cli.main(["vaerdier", "saml", str(kilde), "--tidligere", str(tidligere),
                      "--overskriv"]) == 1
     assert tidligere.read_bytes() == foer
+
+
+def test_afkortet_fanenavn_bliver_til_den_rigtige_kolonne():
+    """Excel: højst 31 tegn i et fanenavn (08-12-2026)."""
+    from konvertering.vaerdier import kolonne_for_fane
+    assert kolonne_for_fane("SkoleEllerDagtilbudVedOprettels") == "SkoleEllerDagtilbudVedOprettelse"
+    assert kolonne_for_fane("Skole") == "Skole"
+    assert kolonne_for_fane("Ukendt") == "Ukendt"
