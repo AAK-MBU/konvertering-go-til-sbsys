@@ -394,3 +394,47 @@ def test_az_i_go_vaerdien_bruges_foer_noegletabellen():
     finally:
         t.MULIGHEDER[103] = gammel
     assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 640}]
+
+
+# --- kolonner uden egne rækker i nøgletabellen slås op i hele listen (08-12-2026) --
+#
+# Skole, NavnPaaSkole og SkoleEllerDagtilbudVedOprettelse ender i institutions-
+# listen, men nøgletabellen kender kun skolerne under Institutionsnavn og
+# SkoleEllerInstitution. Feltet blev derfor tomt, selv for kendte skoler.
+
+def _i_liste(monkeypatch, pr_liste: dict):
+    from konvertering import vaerdimapning
+    # Feltet Indstillingsaarsag peger på liste 104 i testkataloget.
+    monkeypatch.setattr(vaerdimapning, "SBSYS_LISTE_ID", {"institution": 104})
+    k = _kodelister()
+    return Kodelister(k._poster, {}, None, pr_liste)
+
+
+def test_vaerdi_fra_en_anden_kolonne_findes_via_listen(monkeypatch):
+    m = _i_liste(monkeypatch, {("institution", "Skolen"): "Følgeskab"})
+    katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+    u = byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Indstillingsaarsag": "Skolen"})
+    assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 615}]
+    assert not u.advarsler
+
+
+def test_listeopslaget_bruges_ikke_for_en_liste_uden_for_noegletabellen(monkeypatch):
+    from konvertering import vaerdimapning
+    monkeypatch.setattr(vaerdimapning, "SBSYS_LISTE_ID", {"institution": 6})
+    k = _kodelister()
+    m = Kodelister(k._poster, {}, None, {("institution", "xxxTilflytter"): "Følgeskab"})
+    katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+    u = byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Indstillingsaarsag": "xxxTilflytter"})
+    # Liste 104 er ikke en nøgletabel-liste: kodelisten bruges som før.
+    assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 613}]
+
+
+def test_tvetydige_vaerdier_udelades_af_listeopslaget():
+    from konvertering.mapping import entydige_pr_liste
+    raekker = [
+        {"liste": "institution", "go_feltvaerdi": "A", "vaerdimulighed_navn": "Skole A"},
+        {"liste": "institution", "go_feltvaerdi": "A", "vaerdimulighed_navn": "Skole A"},
+        {"liste": "institution", "go_feltvaerdi": "B", "vaerdimulighed_navn": "Skole B1"},
+        {"liste": "institution", "go_feltvaerdi": "B", "vaerdimulighed_navn": "Skole B2"},
+    ]
+    assert entydige_pr_liste(raekker) == {("institution", "A"): "Skole A"}

@@ -47,8 +47,12 @@ class Kodelister:
 
     def __init__(self, poster: dict[tuple[str, str], Opslag],
                  vaerdilister: dict[tuple[str, str], str] | None = None,
-                 sagsbehandlere: dict[str, tuple[str, str]] | None = None) -> None:
+                 sagsbehandlere: dict[str, tuple[str, str]] | None = None,
+                 vaerdilister_pr_liste: dict[tuple[str, str], str] | None = None) -> None:
         self._poster = poster
+        # Samme tabel, men (liste, GO-værdi) -> navn på tværs af GO-kolonner.
+        # Kun entydige værdier. Se vaerdiliste_navn_i_liste().
+        self._pr_liste = vaerdilister_pr_liste or {}
         # Nøgletabellen (map.vaerdilistemulighed) for de LIS-styrede lister:
         # (GO-kolonne, GO-værdi) -> valgmulighedens navn i SBSYS.
         self._vaerdilister = vaerdilister or {}
@@ -76,7 +80,8 @@ class Kodelister:
             for r in raekker
         }
         log.info("Indlæste %d mapping-poster", len(poster))
-        return cls(poster, laes_vaerdilister(db), laes_sagsbehandlere(db))
+        return cls(poster, laes_vaerdilister(db), laes_sagsbehandlere(db),
+                   laes_vaerdilister_pr_liste(db))
 
     def vaerdiliste_navn(self, go_kolonne: str, go_vaerdi: str | None) -> str | None:
         """Nøgletabellens navn for GO-værdien i en LIS-styret liste, eller None
@@ -84,6 +89,18 @@ class Kodelister:
         if go_vaerdi is None:
             return None
         return self._vaerdilister.get((go_kolonne, str(go_vaerdi).strip()))
+
+    def vaerdiliste_navn_i_liste(self, liste: str, go_vaerdi: str | None) -> str | None:
+        """Nøgletabellens navn for GO-værdien i ``liste``, uanset GO-kolonne.
+
+        Reserve til GO-kolonner der ender i en LIS-liste uden selv at stå i
+        nøgletabellen (08-12-2026: Skole, NavnPaaSkole og
+        SkoleEllerDagtilbudVedOprettelse -> institution). Samme skole står
+        der allerede under Institutionsnavn/SkoleEllerInstitution.
+        """
+        if go_vaerdi is None:
+            return None
+        return self._pr_liste.get((liste, str(go_vaerdi).strip()))
 
     def slaa_op(self, liste: str, go_vaerdi: str | None, *, paakraevet: bool = True) -> str | None:
         """Oversæt én værdi.
@@ -167,6 +184,31 @@ def laes_vaerdilister(db: Database) -> dict[tuple[str, str], str]:
           str(r["vaerdimulighed_navn"]).strip() for r in raekker}
     log.info("Indlæste %d værdier fra nøgletabellen", len(ud))
     return ud
+
+
+def laes_vaerdilister_pr_liste(db: Database) -> dict[tuple[str, str], str]:
+    """(liste, GO-værdi) -> navn, på tværs af GO-kolonner.
+
+    Peger samme stavemåde på to forskellige navne i samme liste, er den
+    tvetydig og udelades — så gættes der ikke.
+    """
+    try:
+        raekker = db.hent_alle(
+            "SELECT liste, go_feltvaerdi, vaerdimulighed_navn FROM map.vaerdilistemulighed "
+            f"WHERE liste IN ({', '.join('?' * len(NOEGLETABEL_LISTER))}) "
+            "AND vaerdimulighed_navn IS NOT NULL", *NOEGLETABEL_LISTER)
+    except Exception as e:  # noqa: BLE001 — tabellen findes ikke i en tom database
+        log.warning("Nøgletabellen kunne ikke læses pr. liste (%s)", e)
+        return {}
+    return entydige_pr_liste(raekker)
+
+
+def entydige_pr_liste(raekker: list[dict]) -> dict[tuple[str, str], str]:
+    navne: dict[tuple[str, str], set[str]] = {}
+    for r in raekker:
+        noegle = (str(r["liste"]).strip(), str(r["go_feltvaerdi"]).strip())
+        navne.setdefault(noegle, set()).add(str(r["vaerdimulighed_navn"]).strip())
+    return {k: next(iter(v)) for k, v in navne.items() if len(v) == 1}
 
 
 def laes_sagsbehandlere(db: Database) -> dict[str, tuple[str, str]]:

@@ -303,6 +303,13 @@ def az_i_navn(navn: Any) -> set[str]:
     return {a.casefold() for a in _AZ_ALENE.findall(str(navn or ""))}
 
 
+def _noegletabel_liste(liste_id: int) -> str | None:
+    """SBSYS' værdiliste-id -> nøgletabellens liste (fx 6 -> institution)."""
+    from .vaerdimapning import SBSYS_LISTE_ID
+
+    return next((navn for navn, lid in SBSYS_LISTE_ID.items() if lid == liste_id), None)
+
+
 def find_paa_az(katalog, muligheder: list[dict[str, Any]], az: str,
                 liste_id: int | None = None) -> list[dict[str, Any]]:
     """Valgmulighederne for en AZ-ident: på den eksterne nøgle, ellers på
@@ -415,6 +422,12 @@ def _omsaet(katalog, kodelister, kolonne, raa, felt: Felt, advar) -> dict[str, A
         # navn sandheden, uanset status — LIS opretter netop det navn.
         nt_navn = kodelister.vaerdiliste_navn(kolonne, raa) \
             if hasattr(kodelister, "vaerdiliste_navn") else None
+        if not nt_navn and hasattr(kodelister, "vaerdiliste_navn_i_liste"):
+            # Kolonnen står ikke selv i nøgletabellen (fx Skole), men feltet
+            # peger på en LIS-liste: slå værdien op i hele listen.
+            liste = _noegletabel_liste(int(felt.liste_id))
+            if liste:
+                nt_navn = kodelister.vaerdiliste_navn_i_liste(liste, raa)
         if nt_navn:
             muligheder = katalog.muligheder(int(felt.liste_id))
             traef = [m for m in muligheder if str(m.get("vaerdiMulighed") or "").strip()
