@@ -51,6 +51,12 @@ MAALLISTE: dict[str, str] = {
     # navnene er de samme institutioner, så de renses som én liste.
     "Institutionsnavn": "institution",
     "SkoleEllerInstitution": "institution",
+    # 08-12-2026: tre kolonner mere ender i "Skole eller institution PPR"
+    # (Gruppeforløb skole, Intern skole, Børnesamtaler). De fleste skoler står
+    # der i forvejen under kolonnerne ovenfor; resten gennemgås som de andre.
+    "Skole": "institution",
+    "NavnPaaSkole": "institution",
+    "SkoleEllerDagtilbudVedOprettelse": "institution",
     "Klassetrin": "klassetrin",
 }
 

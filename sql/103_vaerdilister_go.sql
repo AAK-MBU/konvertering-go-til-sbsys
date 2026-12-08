@@ -50,6 +50,7 @@ FROM (
         (N'Betalingssted',         f.Betalingssted),
         (N'Skole',                 f.Skole),
         (N'NavnPaaSkole',          f.NavnPaaSkole),
+        (N'SkoleEllerDagtilbudVedOprettelse', f.SkoleEllerDagtilbudVedOprettelse),
         (N'NavnPaaSpecialskole',   f.NavnPaaSpecialskole)
     ) AS v (kolonne, vaerdi)
 
