@@ -126,6 +126,9 @@ def opsummering(fund: list[Fund]) -> list[tuple[str, str, int, int, int]]:
 
 
 def skriv(fund: list[Fund], sti: Path) -> Path:
+    """Kun værdier der IKKE omsættes. De omsatte udelades: fritekstfelter
+    (bemærkninger o.l.) kan indeholde navne, og de er aldrig et problem."""
+    fund = [f for f in fund if f.status in (FEJL, TOM)]
     sti.parent.mkdir(parents=True, exist_ok=True)
     orden = {FEJL: 0, TOM: 1, UDELADT: 2, OK: 3}
     with sti.open("w", encoding="utf-8-sig", newline="") as f:

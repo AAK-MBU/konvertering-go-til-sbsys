@@ -64,3 +64,10 @@ def test_kolonnenavn_escapes_i_sql():
     db = SimpleNamespace(hent_alle=lambda s, *p: sql.setdefault("s", s) and [])
     dk._vaerdier(db, "a]b", "T")
     assert "[a]]b]" in sql["s"]
+
+
+def test_csv_indeholder_kun_problemer(tmp_path):
+    fund = [dk.Fund("T", "Bemaerkning", "fritekst med et navn", 1, dk.OK),
+            dk.Fund("T", "Skole", "Ukendt Skole", 2, dk.TOM, "findes ikke")]
+    tekst = dk.skriv(fund, tmp_path / "d.csv").read_text(encoding="utf-8-sig")
+    assert "Ukendt Skole" in tekst and "fritekst" not in tekst

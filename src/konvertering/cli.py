@@ -2035,7 +2035,7 @@ def _kontroller_daekning(kontekst) -> int:  # noqa: ANN001
     for t, kol, tomme, indsatser, i_alt in problemer:
         print(f"{t[:31]:32}{(kol or '-')[:33]:34}{tomme:>7}{indsatser:>11}{i_alt:>12}")
     print(f"\n{len(fund)} forskellige værdier tjekket; {len(problemer)} kolonner har værdier "
-          f"der bliver tomme. Alle værdier, problemer øverst: {ud}")
+          f"der bliver tomme. De værdier: {ud}")
     return 1 if problemer else 0
 
 
