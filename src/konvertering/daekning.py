@@ -30,6 +30,11 @@ log = logging.getLogger(__name__)
 KILDE = "GOStaging.dbo.Foranstaltningsdata"
 SKJULT = "(skjult)"
 
+# Springes over indtil videre (08-12-2026): indsatsens Sagsbehandler-felt
+# følger sagsbehandler-nøgletabellen og LIS' brugerliste, og et tomt felt er
+# en kendt, parkeret sag (vores egen bruger er ikke i listen).
+SPRING_OVER = frozenset({"Sagsbehandler"})
+
 OK = "ok"
 TOM = "tom"                 # feltet bliver tomt (advarsel under konverteringen)
 UDELADT = "udeladt"         # bevidst (handling = ignorer)
@@ -96,7 +101,7 @@ def koer(k: Any) -> list[Fund]:
             fund.append(Fund(mappetype, "", "", 0, FEJL, "typen har intet tilbud i mapningen"))
             continue
         for kolonne in sorted(pr_type[mappetype]):
-            if m.er_udeladt(FELT_LISTE, f"{mappetype}|{kolonne}"):
+            if kolonne in SPRING_OVER or m.er_udeladt(FELT_LISTE, f"{mappetype}|{kolonne}"):
                 continue
             if kolonne not in findes:
                 fund.append(Fund(mappetype, kolonne, "", 0, FEJL,

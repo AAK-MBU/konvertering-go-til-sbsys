@@ -45,17 +45,19 @@ def _k(kodelister, kolonner, vaerdier):
 def test_koer_skjuler_personkolonner_og_melder_manglende_kolonner(monkeypatch):
     monkeypatch.setattr(dk, "TilbudsfeltKatalog", lambda *a: None)
     monkeypatch.setattr(dk, "vurder", lambda *a: (dk.TOM, "ingen valgmulighed"))
-    m = Kodelister(["Psykolog|Sagsbehandler", "Psykolog|Skole", "Psykolog|Findesikke",
-                    "Cool kids|Skole"], udeladt={"Cool kids"}, tilbud={"Psykolog": "7"})
-    k = _k(m, {"Sagsbehandler", "Skole"},
-           {("Psykolog", "Sagsbehandler"): [{"vaerdi": "Et Navn", "antal": 3}],
+    m = Kodelister(["Psykolog|IndstilletAf", "Psykolog|Skole", "Psykolog|Findesikke",
+                    "Psykolog|Sagsbehandler", "Cool kids|Skole"],
+                   udeladt={"Cool kids"}, tilbud={"Psykolog": "7"})
+    k = _k(m, {"IndstilletAf", "Skole", "Sagsbehandler"},
+           {("Psykolog", "IndstilletAf"): [{"vaerdi": "Et Navn", "antal": 3}],
+            ("Psykolog", "Sagsbehandler"): [{"vaerdi": "Et Navn", "antal": 3}],
             ("Psykolog", "Skole"): [{"vaerdi": "Beder Skole", "antal": 2}]})
     fund = dk.koer(k)
     assert {(f.kolonne, f.go_vaerdi, f.status) for f in fund} == {
         ("Findesikke", "", dk.FEJL),
-        ("Sagsbehandler", dk.SKJULT, dk.TOM),
+        ("IndstilletAf", dk.SKJULT, dk.TOM),
         ("Skole", "Beder Skole", dk.TOM),
-    }, "Cool kids er udeladt og må ikke tjekkes"
+    }, "Cool kids er udeladt, og Sagsbehandler springes over"
     assert dk.opsummering(fund)[0] == ("Psykolog", "Findesikke", 1, 0, 1)
 
 
