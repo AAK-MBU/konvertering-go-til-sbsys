@@ -32,6 +32,7 @@ import logging
 import os
 import sys
 
+import httpx
 from automation_server_client import (  # type: ignore[import-not-found]
     AutomationServer,
     Credential,
@@ -113,6 +114,31 @@ def _hent_credentials(ats: AutomationServer) -> None:
             os.environ.setdefault(noegle, str(vaerdi))
 
 
+def _referencer_i_koeen(workqueue: Workqueue) -> set[str]:
+    """Alle referencer der allerede står i køen, uanset status.
+
+    Samme opslag som MBU's andre robotter (helpers/ats_functions.py:
+    get_workqueue_items): ATS' REST-API med ATS_URL og ATS_TOKEN, som
+    Automation Server selv sætter på workeren. 200 pr. side er maks.
+    """
+    url, token = os.environ.get("ATS_URL"), os.environ.get("ATS_TOKEN")
+    if not url or not token:
+        raise OSError("ATS_URL eller ATS_TOKEN er ikke sat i miljøet")
+
+    referencer: set[str] = set()
+    side = 1
+    with httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=60) as http:
+        while True:
+            svar = http.get(f"{url}/workqueues/{workqueue.id}/items",
+                            params={"page": side, "size": 200})
+            svar.raise_for_status()
+            raekker = svar.json().get("items", [])
+            if not raekker:
+                return referencer
+            referencer.update(str(r["reference"]) for r in raekker if r.get("reference"))
+            side += 1
+
+
 async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge: str) -> None:
     """Læg ét workitem pr. GO-sag i bølgen der ikke er færdig.
 
@@ -121,18 +147,30 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
     db = Database(settings.db)
     valgt_boelge = boelge.valider(db, valgt_boelge)
 
-    antal = 0
+    # Står referencen i køen i forvejen — uanset status — lægges den ikke
+    # igen. Som i MBU's andre robotter: ét workitem pr. sag. Et item der
+    # står som "pending user" eller "failed" genoptages fra ATS, ikke ved
+    # at fylde køen igen.
+    i_koeen = _referencer_i_koeen(workqueue)
+
+    antal = allerede = 0
     for raekke in ufaerdige_sager(db, valgt_boelge):
         noegle = str(raekke["kilde_noegle"])
+        reference = workitem_reference(raekke.get("boelge"), noegle)
+        if reference in i_koeen:
+            allerede += 1
+            continue
         workqueue.add_item(
             data={"sag_noegle": noegle, "boelge": raekke.get("boelge")},
-            reference=workitem_reference(raekke.get("boelge"), noegle),
+            reference=reference,
         )
+        i_koeen.add(reference)
         antal += 1
 
-    log.info("Lagde %d sager i køen (bølge: %s)", antal, valgt_boelge)
+    log.info("Lagde %d sager i køen (bølge: %s); %d stod der i forvejen",
+             antal, valgt_boelge, allerede)
     db.luk()
-    if antal == 0:
+    if antal == 0 and allerede == 0:
         # En tom kø ser ud som en vellykket kørsel i enhver rapport.
         raise boelge.TomBoelge(
             f"Bølgen '{valgt_boelge}' har ingen ufærdige sager. Er extract kørt? "
