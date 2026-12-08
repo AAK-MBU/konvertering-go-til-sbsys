@@ -590,6 +590,10 @@ def _parser() -> argparse.ArgumentParser:
     kon.add_argument("--forslag", action="store_true",
                      help="Find nye id'er ud fra navnene og skriv dem i mapping/*.csv "
                           "(kun hvor navnet findes præcis én gang). Gennemse med git diff")
+    kon.add_argument("--daekning", action="store_true",
+                     help="Kan ALLE GO's værdier i indsatsernes felter omsættes? Hver "
+                          "forskellig værdi fra GOStaging omsættes som konverteringen gør "
+                          "(skriver rapporter/daekning-prod.csv)")
     kon.add_argument("--ud", type=Path, default=Path("rapporter/kontrol-prod.csv"))
     return p
 
@@ -1994,6 +1998,11 @@ def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
     from . import kontroller as ko
 
     kontekst = byg_kontekst(settings)
+    if args.daekning:
+        try:
+            return _kontroller_daekning(kontekst)
+        finally:
+            kontekst.klient.luk()
     if args.forslag:
         try:
             return _kontroller_forslag(ko.Kontrol(kontekst))
@@ -2012,6 +2021,21 @@ def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
     print(f"\n{problemer} problemer. Hele rapporten (problemer øverst): {ud}")
     if not args.brugere:
         print("Brugerne er ikke tjekket. Tilføj --brugere (tager et par minutter).")
+    return 1 if problemer else 0
+
+
+def _kontroller_daekning(kontekst) -> int:  # noqa: ANN001
+    from . import daekning as dk
+
+    fund = dk.koer(kontekst)
+    ud = dk.skriv(fund, Path("rapporter/daekning-prod.csv"))
+    problemer = dk.opsummering(fund)
+    print(f"\n{'foranstaltningstype':32}{'kolonne':34}{'tomme':>7}{'indsatser':>11}"
+          f"{'af værdier':>12}")
+    for t, kol, tomme, indsatser, i_alt in problemer:
+        print(f"{t[:31]:32}{(kol or '-')[:33]:34}{tomme:>7}{indsatser:>11}{i_alt:>12}")
+    print(f"\n{len(fund)} forskellige værdier tjekket; {len(problemer)} kolonner har værdier "
+          f"der bliver tomme. Alle værdier, problemer øverst: {ud}")
     return 1 if problemer else 0
 
 
