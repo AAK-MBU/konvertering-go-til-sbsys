@@ -66,11 +66,13 @@ INGEN_TEKSTMATCH = "ingen_tekstmatch"   # intet id i GO, ikke fundet i prod -> k
 #      Præcis ét træf -> det bruges. Ellers gælder gennemsynets afgørelse
 #      (fx "Tranbjerg skole" -> "Tranbjergskolen [725]").
 #   c. alt andet                                   -> konvertering_
-# Har GO-værdien et id ("[N]", "[instnr N]" eller et tal foran), gælder
+# Har GO-værdien et id ("[N]", "[instnr N]", et tal foran eller kun et tal), gælder
 # gennemsynets afgørelse som hidtil.
 TEKSTREGEL_LISTER = frozenset({"bevillingssted", "institution"})
 _TEKSTREGEL_ORD = re.compile(r"dagtilbud|skole|school|\bsdt\b", re.IGNORECASE)
-_GO_ID = re.compile(r"\[\s*(instnr\s*)?\d+\s*[\]}]|^\s*\d+\s")
+# Også et rent tal ("280397"): det ER et institutionsnummer, og gennemsynet
+# har slået det op (08-12-2026). Uden dette overskrev tekstreglen afgørelsen.
+_GO_ID = re.compile(r"\[\s*(instnr\s*)?\d+\s*[\]}]|^\s*\d+\s|^\s*\d+\s*$")
 
 
 def _norm(tekst: str) -> str:

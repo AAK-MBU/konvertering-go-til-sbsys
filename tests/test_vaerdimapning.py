@@ -273,6 +273,8 @@ def test_har_go_id():
     assert vm.har_go_id("Hobitten [352]") and vm.har_go_id("X [instnr 281847]")
     assert vm.har_go_id("158 Møllevang dagtilbud") and vm.har_go_id("Hobitten [400}")
     assert not vm.har_go_id("Liffen") and not vm.har_go_id("Skole 2000")
+    # Et rent tal er et institutionsnummer; gennemsynets opslag skal gælde.
+    assert vm.har_go_id("280397") and vm.har_go_id(" 861300 ")
 
 
 def test_flet_fjerner_kun_map_raekker(tmp_path):
