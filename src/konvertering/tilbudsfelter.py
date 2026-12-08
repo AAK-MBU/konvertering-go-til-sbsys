@@ -391,6 +391,17 @@ def _sagsbehandler(katalog, kodelister, raa: str, felt: Felt, advar) -> dict[str
     return None
 
 
+# GO gemmer citationstegn som fuldbredde-tegnet U+FF02 ("＂På Rette Vej＂"),
+# mapningen og SBSYS' lister det almindelige '"' (fundet med kontroller
+# --daekning 08-12-2026: 86 Specialundervisningstilbud + TypeAfEnkelteIntegration).
+_CITATIONSTEGN = str.maketrans({"\uff02": '"'})
+
+
+def normaliser_listevaerdi(raa: str) -> str:
+    """GO-værdi -> den form mapningen og SBSYS' valglister bruger."""
+    return raa.translate(_CITATIONSTEGN)
+
+
 def _omsaet(katalog, kodelister, kolonne, raa, felt: Felt, advar) -> dict[str, Any] | None:
     type_ = felt.vaerdi_type.casefold()
     if type_ == "datetime":
@@ -413,6 +424,7 @@ def _omsaet(katalog, kodelister, kolonne, raa, felt: Felt, advar) -> dict[str, A
         return {"vaerdi": raa}
 
     if type_ == "predefined":
+        raa = normaliser_listevaerdi(raa)
         if felt.liste_id is None:
             advar(f"'{felt.navn}' er et listefelt uden liste")
             return None

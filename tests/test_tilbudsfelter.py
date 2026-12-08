@@ -438,3 +438,18 @@ def test_tvetydige_vaerdier_udelades_af_listeopslaget():
         {"liste": "institution", "go_feltvaerdi": "B", "vaerdimulighed_navn": "Skole B2"},
     ]
     assert entydige_pr_liste(raekker) == {("institution", "A"): "Skole A"}
+
+
+def test_fuldbredde_citationstegn_fra_go_normaliseres():
+    """GO har '＂På Rette Vej＂' (U+FF02); mapningen og SBSYS har '"'."""
+    from konvertering.tilbudsfelter import normaliser_listevaerdi
+    assert normaliser_listevaerdi("＂På Rette Vej＂ -C") == '"På Rette Vej" -C'
+    assert normaliser_listevaerdi("Uden citationstegn") == "Uden citationstegn"
+
+
+def test_fuldbredde_citationstegn_finder_valgmuligheden():
+    m = _med_noegletabel({}, **{'Indstillingsaarsag|"Følgeskab"': "Følgeskab"})
+    katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+    u = byg_feltvaerdier(katalog, m, "Psykolog", 1,
+                         {"Indstillingsaarsag": "＂Følgeskab＂"})
+    assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 615}]
