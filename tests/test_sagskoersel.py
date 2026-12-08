@@ -146,3 +146,39 @@ def test_dokument_og_indsats_sorteres_efter_raekkefoelge():
     from konvertering.loaders import DokumentLoader, IndsatsLoader, SagLoader
     assert DokumentLoader.sorteringskolonne == IndsatsLoader.sorteringskolonne == "raekkefoelge"
     assert SagLoader.sorteringskolonne == "kilde_noegle"
+
+
+# --- Automation Server --------------------------------------------------------
+
+def test_workitem_reference_er_boelge_og_sags_id():
+    from konvertering.sagskoersel import workitem_reference
+    assert workitem_reference("ppr", "PPR-2022-001817-004") == "ppr_PPR-2022-001817-004"
+
+
+def test_workitem_udfald():
+    from konvertering.sagskoersel import AFVENTER_BRUGER, KOMPLET, workitem_udfald
+
+    faerdig, _ = _koersel(Resultat(behandlet=1, indlaest=1), Resultat(behandlet=2, indlaest=2))
+    assert workitem_udfald(faerdig.koer("PPR-1"))[0] == KOMPLET
+
+    mangler, _ = _koersel(Resultat(behandlet=1, indlaest=1),
+                          Resultat(behandlet=40, indlaest=38, afvist=2))
+    handling, tekst = workitem_udfald(mangler.koer("PPR-1"))
+    assert handling == AFVENTER_BRUGER and "dokument: 2 afvist" in tekst
+
+    dry, _ = _koersel(Resultat(behandlet=1, sprunget_over=1), status=None, dry_run=True)
+    handling, tekst = workitem_udfald(dry.koer("PPR-1"))
+    assert handling == KOMPLET and tekst.startswith("DRY-RUN")
+
+
+def test_ufaerdige_sager_filtrerer_paa_boelge_uden_parametre_i_underforespoergslen():
+    """hent_i_sider sætter sin egen parameter FØRST; et ? i underforespørgslen
+    ville få bølgen og sidenøglen byttet om."""
+    from konvertering.sagskoersel import UFAERDIGE_SAGER, ufaerdige_sager
+
+    assert "?" not in UFAERDIGE_SAGER
+    kald = {}
+    db = SimpleNamespace(hent_i_sider=lambda kilde, *f, parametre=(), **_: kald.update(
+        kilde=kilde, filtre=f, parametre=parametre))
+    ufaerdige_sager(db, "ppr")
+    assert kald["filtre"] == (" AND boelge = ?",) and kald["parametre"] == ("ppr",)
