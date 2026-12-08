@@ -549,6 +549,16 @@ class SagLoader(Loader[Sag]):
     def _bruger_id(self, az: str) -> int | None:
         return self._brugere.bruger_id(az)
 
+    def find_person(self, cpr: str) -> int | None:
+        """CPR -> SBSYS' PartId, eller None hvis personen ikke findes.
+        Kun læsning. Bruges af `konv personer sikr`."""
+        try:
+            return self._slaa_part_op(cpr.strip(), False)
+        except ValideringsFejl as e:
+            if e.regel == "part_ikke_i_sbsys":
+                return None
+            raise
+
     def _slaa_part_op(self, nummer: str, er_firma: bool) -> int:
         """CPR/CVR -> SBSYS' interne PartId. Resultatet huskes for kørslen.
 

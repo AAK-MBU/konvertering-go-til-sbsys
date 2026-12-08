@@ -571,6 +571,15 @@ def _parser() -> argparse.ArgumentParser:
     status.add_argument("--boelge", default=None)
     status.add_argument("--noegle", default=None,
                         help="Vis ét objekt: hvad blev det til i SBSYS, og hvornår")
+    personer = under.add_parser(
+        "personer", help="Børnene en bølge skal bruge").add_subparsers(
+        dest="personer_kommando", required=True)
+    p_sikr = personer.add_parser(
+        "sikr", help="Tæl hvor mange af bølgens børn der findes / mangler i SBSYS "
+                     "(kun læsning; ingen CPR'er vises)")
+    p_sikr.add_argument("--boelge", required=True, help="Fx ppr, borgersager, emnesager")
+    p_sikr.add_argument("--graense", type=int, default=None,
+                        help="Tjek kun så mange forskellige børn, fx 10")
     under.add_parser("selvtest", help="Kontrollér konfiguration og forbindelser")
     kon = under.add_parser(
         "kontroller", help="Kontrollér ALLE id'er og navne konverteringen bruger mod SBSYS "
@@ -804,6 +813,9 @@ def _udfoer(args, settings: Settings) -> int:
 
     if args.kommando == "kontroller":
         return _kontroller(settings, args)
+
+    if args.kommando == "personer":
+        return _personer_sikr(settings, args)
 
     if args.kommando == "selvtest":
         return _selvtest(settings)
@@ -2035,6 +2047,33 @@ def _kontroller_forslag(kontrol) -> int:  # noqa: ANN001
     print(f"\nSkrevet i mapping/: {sum(talt.values())} rækker i {len(talt)} filer. "
           f"Gennemse med: git diff mapping/")
     print(f"Alle forslag, uløste øverst: {ud}")
+    return 0
+
+
+def _personer_sikr(settings: Settings, args: argparse.Namespace) -> int:
+    """Tæl bølgens børn: findes de i SBSYS? Kun læsning — se personer.py."""
+    from . import personer
+
+    if not settings.dry_run:
+        log.error("Oprettelse af manglende børn via SBSIP er ikke bygget endnu. "
+                  "Kør uden --live; så tælles der kun.")
+        return 2
+    db = Database(settings.db)
+    valgt = boelge.valider(db, args.boelge)
+    kontekst = byg_kontekst(settings, None, valgt)
+    try:
+        talt = personer.tjek(kontekst, args.graense)
+    finally:
+        kontekst.klient.luk()
+    print(f"\nBølge {valgt}" + (f" (højst {args.graense} børn)" if args.graense else ""))
+    for navn, tekst in (("sager", "sager gennemgået"),
+                        ("elm_sprunget_over", "ELM (opretter ingen)"),
+                        ("udeladt", "bevidst udeladt (ignorer)"),
+                        ("uden_cpr", "uden CPR på sagen"),
+                        ("boern", "forskellige børn"),
+                        (personer.FUNDET, "  findes i SBSYS"),
+                        (personer.MANGLER, "  mangler i SBSYS")):
+        print(f"  {tekst:28}{talt.get(navn, 0):>8}")
     return 0
 
 
