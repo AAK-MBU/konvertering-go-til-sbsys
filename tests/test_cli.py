@@ -518,6 +518,13 @@ def test_load_alle_stopper_ved_opsaetningsfejl(monkeypatch):
     assert koert == ["sag"]
 
 
-def test_load_alle_afviser_noegle():
+def test_load_alle_med_noegle_koerer_een_sag_hele_vejen(monkeypatch):
+    """08-12-2026: --noegle med 'alle' = én GO-sag med dokumenter og
+    indsatser, præcis som et workitem i Automation Server."""
     from konvertering import cli
-    assert cli._load(None, _load_args(noegle="PPR-2015-1")) == 2
+
+    kaldt = []
+    monkeypatch.setattr(cli, "_load_sag_komplet", lambda _s, a: (kaldt.append(a.noegle), 0)[1])
+    monkeypatch.setattr(cli, "_load_en", lambda *_: pytest.fail("må ikke køre fase for fase"))
+    assert cli._load(None, _load_args(noegle="PPR-2015-1")) == 0
+    assert kaldt == ["PPR-2015-1"]

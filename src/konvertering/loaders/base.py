@@ -111,6 +111,10 @@ class Resultat:
     sprunget_over: int = 0
     fejlet: int = 0
     afvist: int = 0
+    # Heraf bevidst udeladt (handling = ignorer). Tælles OGSÅ i
+    # sprunget_over, så den samlede linje er uændret; den per-sag-kørsel
+    # skal kunne se forskel på "udeladt" og "ikke fundet".
+    udeladt: int = 0
 
     def __str__(self) -> str:
         return (
@@ -126,6 +130,9 @@ class Loader(ABC, Generic[T]):
     # glemt ved en ny objekttype, og `konv load notat` faldt med en
     # KeyError i stedet for at køre.
     arbejdsliste: str
+    # Kolonnen arbejdslisten sideopdeles og sorteres efter. Dokumenter og
+    # indsatser har en 'raekkefoelge', så de lægges i SBSYS i GO's orden.
+    sorteringskolonne: str = "kilde_noegle"
 
     def __init__(self, k: Kontekst) -> None:
         self.k = k
@@ -174,6 +181,23 @@ class Loader(ABC, Generic[T]):
         self._behandl_en(raekke, r)
         return r
 
+    def koer_for_sag(self, sag_noegle: str) -> Resultat:
+        """Alt der mangler for ÉN sag — dokumenter eller indsatser.
+
+        Til ét workitem pr. GO-sag (Automation Server) og `konv load alle
+        --noegle`. Samme arbejdsliste som koer(), afgrænset til sagen; viewet
+        kræver stadig at sagen er indlæst. Ingen bølgeafgrænsning: sagen
+        bestemmer selv bølgen.
+        """
+        r = Resultat()
+        for raekke in self.k.db.hent_i_sider(
+            self.arbejdsliste, " AND sag_noegle = ?",
+            parametre=(sag_noegle,), noeglekolonne=self.sorteringskolonne,
+        ):
+            r.behandlet += 1
+            self._behandl_en(raekke, r)
+        return r
+
     def _behandl_en(self, raekke: dict[str, Any], r: Resultat) -> None:
         kilde_noegle = str(raekke["kilde_noegle"])
         ref = kort_noegle(kilde_noegle)
@@ -188,6 +212,7 @@ class Loader(ABC, Generic[T]):
             # kørsel uden at nogen først skal nulstille det.
             log.debug("%s %s udeladt med vilje: %s", self.objekt_type, ref, e)
             r.sprunget_over += 1
+            r.udeladt += 1
             return
         except ValideringsFejl as e:
             self._afvis(kilde_noegle, e.regel, "blok", str(e), e.felt, e.vaerdi,

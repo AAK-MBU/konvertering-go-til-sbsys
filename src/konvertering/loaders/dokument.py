@@ -71,6 +71,7 @@ def go_oplysninger(raekke: dict[str, Any]) -> str | None:
 
 class DokumentLoader(Loader[Dokument]):
     arbejdsliste = "stg.v_dokumenter_til_indlaesning"
+    sorteringskolonne = "raekkefoelge"
     objekt_type = Objekttype.DOKUMENT
 
     def __init__(self, k: Any) -> None:

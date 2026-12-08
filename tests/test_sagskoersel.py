@@ -1,0 +1,148 @@
+"""Én GO-sag hele vejen (src/konvertering/sagskoersel.py).
+
+Besluttet 08-12-2026: en sag er færdig, når sagen og ALLE dens dokumenter,
+journalnotater og indsatser er indlæst. Bevidst udeladte tæller ikke imod.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from konvertering.loaders import Resultat
+from konvertering.loaders.base import Loader
+from konvertering.sagskoersel import SagsKoersel
+
+
+class FakeLoader:
+    def __init__(self, resultat: Resultat, efter=None):
+        self.resultat = resultat
+        self.efter = efter          # bivirkning, fx at sagen bliver 'loaded'
+        self.kald: list[str] = []
+
+    def behandl_noegle(self, noegle):
+        self.kald.append(noegle)
+        if self.efter:
+            self.efter()
+        return self.resultat
+
+    koer_for_sag = behandl_noegle
+
+
+def _koersel(sag: Resultat, dok: Resultat | None = None, ind: Resultat | None = None,
+             status: str | None = "loaded", skjulte: int = 0, dry_run: bool = False):
+    tilstand = {"status": None}
+    idmap = SimpleNamespace(hent=lambda _t, _n: (SimpleNamespace(status=tilstand["status"])
+                                                 if tilstand["status"] else None))
+    db = SimpleNamespace(hent_en=lambda _sql, _n: {"antal": skjulte})
+    k = SimpleNamespace(settings=SimpleNamespace(dry_run=dry_run), idmap=idmap, db=db)
+    loadere = {
+        "sag": FakeLoader(sag, efter=lambda: tilstand.update(status=status)),
+        "dokument": FakeLoader(dok or Resultat()),
+        "indsats": FakeLoader(ind or Resultat()),
+    }
+    return SagsKoersel(k, loadere), loadere
+
+
+def test_alt_indlaest_er_faerdigt_og_koerer_i_raekkefoelge():
+    s, ld = _koersel(Resultat(behandlet=1, indlaest=1),
+                    Resultat(behandlet=3, indlaest=3), Resultat(behandlet=2, indlaest=2))
+    res = s.koer("PPR-1")
+    assert res.faerdig
+    assert [ld[t].kald for t in ("sag", "dokument", "indsats")] == [["PPR-1"]] * 3
+    assert "dokument 3 indlæst" in res.opsummering()
+
+
+def test_et_afvist_dokument_goer_sagen_ufaerdig():
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1),
+                    Resultat(behandlet=40, indlaest=38, afvist=2))
+    res = s.koer("PPR-1")
+    assert not res.faerdig
+    assert "dokument: 2 afvist" in res.grund()
+
+
+def test_dokument_uden_fil_goer_sagen_ufaerdig():
+    """De står ikke i arbejdslisten og ville ellers være usynlige."""
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1), skjulte=5)
+    res = s.koer("PPR-1")
+    assert not res.faerdig and "5 dokument(er) uden brugbar fil" in res.grund()
+
+
+def test_udeladte_indsatser_taeller_ikke_imod():
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1), None,
+                    Resultat(behandlet=2, indlaest=1, sprunget_over=1, udeladt=1))
+    assert s.koer("PPR-1").faerdig
+
+
+def test_afvist_sag_stopper_foer_dokumenter_og_indsatser():
+    s, ld = _koersel(Resultat(behandlet=1, afvist=1), status="failed")
+    res = s.koer("PPR-1")
+    assert not res.faerdig
+    assert ld["dokument"].kald == [] and ld["indsats"].kald == []
+    assert "afvist" in res.grund()
+
+
+def test_udeladt_sag_er_faerdig_uden_indhold():
+    s, ld = _koersel(Resultat(behandlet=1, sprunget_over=1, udeladt=1), status=None)
+    res = s.koer("PPR-1")
+    assert res.faerdig and res.udeladt
+    assert ld["dokument"].kald == []
+
+
+def test_ukendt_sag_er_ikke_faerdig():
+    s, _ = _koersel(Resultat(sprunget_over=1), status=None)
+    res = s.koer("PPR-x")
+    assert res.ikke_fundet and not res.faerdig
+
+
+def test_genkoersel_af_en_allerede_indlaest_sag_fortsaetter_med_indholdet():
+    """Sagen springes over (allerede indlæst), men det manglende sendes."""
+    s, ld = _koersel(Resultat(behandlet=1, sprunget_over=1),
+                    Resultat(behandlet=2, indlaest=2))
+    res = s.koer("PPR-1")
+    assert res.faerdig and ld["dokument"].kald == ["PPR-1"]
+
+
+def test_dry_run_er_aldrig_faerdig():
+    s, _ = _koersel(Resultat(behandlet=1, sprunget_over=1), status=None, dry_run=True)
+    assert not s.koer("PPR-1").faerdig
+
+
+def test_opsaetningsfejl_slipper_igennem():
+    from konvertering.sbsys.errors import AutentifikationsFejl
+
+    s, ld = _koersel(Resultat())
+
+    def kast(_n):
+        raise AutentifikationsFejl("401")
+
+    ld["sag"].behandl_noegle = kast
+    with pytest.raises(AutentifikationsFejl):
+        s.koer("PPR-1")
+
+
+def test_koer_for_sag_afgraenser_arbejdslisten_til_sagen():
+    kald = {}
+
+    def hent_i_sider(kilde, *filtre, parametre=(), noeglekolonne="kilde_noegle", **_):
+        kald.update(kilde=kilde, filtre=filtre, parametre=parametre, noegle=noeglekolonne)
+        return iter(())
+
+    class L(Loader):
+        arbejdsliste = "stg.v_dokumenter_til_indlaesning"
+        sorteringskolonne = "raekkefoelge"
+        hent_arbejde = byg = payload = send = None  # type: ignore[assignment]
+
+    L.__abstractmethods__ = frozenset()
+    loader = L(SimpleNamespace(db=SimpleNamespace(hent_i_sider=hent_i_sider)))
+    assert loader.koer_for_sag("PPR-1").behandlet == 0
+    assert kald == {"kilde": "stg.v_dokumenter_til_indlaesning",
+                    "filtre": (" AND sag_noegle = ?",), "parametre": ("PPR-1",),
+                    "noegle": "raekkefoelge"}
+
+
+def test_dokument_og_indsats_sorteres_efter_raekkefoelge():
+    from konvertering.loaders import DokumentLoader, IndsatsLoader, SagLoader
+    assert DokumentLoader.sorteringskolonne == IndsatsLoader.sorteringskolonne == "raekkefoelge"
+    assert SagLoader.sorteringskolonne == "kilde_noegle"

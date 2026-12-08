@@ -74,6 +74,7 @@ FIKTIV_STARTDATO = datetime(1900, 1, 1)
 
 class IndsatsLoader(Loader[Indsats]):
     arbejdsliste = "stg.v_indsatser_til_indlaesning"
+    sorteringskolonne = "raekkefoelge"
     objekt_type = Objekttype.INDSATS
 
     def __init__(self, kontekst: Any) -> None:

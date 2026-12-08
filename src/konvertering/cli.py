@@ -52,6 +52,7 @@ from .idmap import IdMap, afslut_run, opret_run, tidligere_maal
 from .loaders import LOADERS, boelge_filter
 from .mapping import aktive_testvaerdier, indlaes_mapping, skriv_mangler_csv, skriv_mappe
 from .models import Objekttype
+from .sagskoersel import SagsKoersel
 from .sbsys.errors import (
     AutentifikationsFejl,
     CertifikatFejl,
@@ -403,7 +404,9 @@ def _parser() -> argparse.ArgumentParser:
                       help=f"Én objekttype, eller '{ALLE}': " + " -> ".join(ALLE_RAEKKEFOELGE)
                       + " i den rækkefølge")
     load.add_argument("--graense", type=int, default=None)
-    load.add_argument("--noegle", default=None, help="Kør kun ét objekt")
+    load.add_argument("--noegle", default=None,
+                      help="Kør kun ét objekt. Med 'alle': én GO-sag med dens dokumenter "
+                           "og indsatser (som et workitem i Automation Server)")
     load.add_argument("--boelge", default=None,
                       help="Kør kun én bølge, fx ppr eller dagtilbud-4")
     load.add_argument("--vis-payload", action="store_true",
@@ -1352,9 +1355,8 @@ def _load(settings: Settings, args) -> int:
         return kode
 
     if args.noegle:
-        log.error("--noegle kan ikke bruges med 'alle': nøglen er forskellig for sag, "
-                  "dokument og indsats. Brug 997_udvalg_kilde.sql til enkelte sager.")
-        return 2
+        # Én GO-sag hele vejen — præcis det et Automation Server-workitem kører.
+        return _load_sag_komplet(settings, args)
     if getattr(settings, "dry_run", False):
         # Dokumenternes og indsatsernes arbejdslister kræver at sagen er
         # 'loaded' i konv.id_map, og en dry-run opretter ingen sag.
@@ -1383,6 +1385,61 @@ def _load(settings: Settings, args) -> int:
     for objekt_type, tekst in resultater:
         log.info("  %-9s %s", objekt_type, tekst)
     return max(koder, default=0)
+
+
+def _load_sag_komplet(settings: Settings, args) -> int:
+    """`konv load alle --noegle <GO-sag>`: sagen, dens dokumenter og indsatser.
+
+    Returnerer 0 når sagen er færdig (alt indlæst eller bevidst udeladt),
+    1 når noget mangler, 2 ved fejl i opsætningen. I dry-run er intet
+    nogensinde færdigt, så der gives 0 når intet blev afvist.
+    """
+    db = Database(settings.db)
+    raekke = db.hent_en("SELECT boelge FROM stg.sag WHERE kilde_noegle = ?", args.noegle)
+    if raekke is None:
+        log.error("Sagen %s findes ikke i stg.sag. Er extract kørt (og med den rigtige "
+                  "--kilde)?", kort_noegle(args.noegle))
+        return 2
+    sagens_boelge = raekke.get("boelge")
+    if args.boelge and args.boelge != sagens_boelge:
+        log.error("Sagen hører til bølgen '%s', ikke '%s'.", sagens_boelge, args.boelge)
+        return 2
+
+    for objekt_type in ALLE_RAEKKEFOELGE:
+        _kontroller_maal(db, settings, objekt_type, sagens_boelge)
+    if settings.er_produktion and (antal_test := aktive_testvaerdier(db)):
+        log.error("%d aktive kodelisterækker kommer fra testmiljøet. Kør "
+                  "`konv mapping load` med KONV_MILJOE=prod først.", antal_test)
+        return 2
+
+    run_id = opret_run(
+        db, fase="load", miljoe=settings.miljoe, dry_run=settings.dry_run,
+        objekt_type=ALLE, kodeversion=settings.kodeversion,
+        boelge=sagens_boelge, maal=settings.sbsys.base_url,
+    )
+    kontekst = byg_kontekst(settings, run_id, sagens_boelge, args.vis_payload)
+    try:
+        res = SagsKoersel(kontekst).koer(args.noegle)
+        afslut_run(db, run_id, "ok", res.opsummering()[:1000])
+    except Exception as e:
+        afslut_run(db, run_id, "fejlet", str(e)[:1000])
+        raise
+    finally:
+        kontekst.klient.luk()
+
+    log.info("=== konv load alle --noegle: %s ===", res.opsummering())
+    if res.faerdig:
+        log.info("Sagen er FÆRDIG.")
+        return 0
+    if res.dry_run:
+        afvist = any(r.afvist or r.fejlet for r in res.trin.values())
+        if res.sag_status != "loaded":
+            log.warning("DRY-RUN: dokumenter og indsatser vises kun for en sag der allerede "
+                        "er indlæst. Kør med --live for at oprette sagen.")
+        return 1 if afvist else 0
+    log.warning("Sagen er IKKE færdig: %s. En genkørsel sender kun det der mangler.",
+                res.grund())
+    return 1
 
 
 def _load_en(settings: Settings, args, objekt_type: str) -> tuple[int, object]:
