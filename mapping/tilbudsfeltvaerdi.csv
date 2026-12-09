@@ -253,3 +253,8 @@ tilbudsfeltvaerdi;Skoleaar|15 - 16;15 - 16;15-16;15-16;map;Værdilisten for Skol
 tilbudsfeltvaerdi;Skoleaar|20 - 21;20 - 21;20-21;20-21;map;Værdilisten for Skoleår (Gruppeforløb). GO og SBSYS staver forskelligt. Fra konverteringsarket (ny udgave 07-12-2026). ark Værdilister_manuelt.;;
 tilbudsfeltvaerdi;EkstraBevilling|1;1;Ja;Ja;map;Ekstra bevilling (Personlig assistance). GO har 1/0. Bekraeftet af sagsbehandlerne 09-12-2026: 1 = Ja.;;
 tilbudsfeltvaerdi;EkstraBevilling|0;0;Nej;Nej;map;Ekstra bevilling (Personlig assistance). GO har 1/0. Bekraeftet af sagsbehandlerne 09-12-2026: 0 = Nej.;;
+tilbudsfeltvaerdi;Indstillingsaarsag|xxxTilflytter/anbragt;xxxTilflytter/anbragt;Indstilling;Indstilling;map;Ligesom xxxTilflytter og xxxAnbragt. Svar fra PPR 09-12-2026.;;
+tilbudsfeltvaerdi;Indstillingsaarsag|XXXFølgeskab efter tilbagevenden til almenområdet;XXXFølgeskab efter tilbagevenden til almenområdet;Følgeskab;Følgeskab;map;Ligesom de andre følgeskabsværdier. Svar fra PPR 09-12-2026.;;
+tilbudsfeltvaerdi;BetegnelseSpecialklasse|XXXFokusskolen;XXXFokusskolen;Fokusskolen;Fokusskolen;map;Svar fra PPR 09-12-2026.;;
+tilbudsfeltvaerdi;"TypeAfEnkelteIntegration|""På Rette Vej"" -C";"""På Rette Vej"" -C";På Rette Vej-C;På Rette Vej-C;map;Oprettet i SBSYS med det navn. GO har fuldbredde-citationstegn, normaliseres før opslag. Svar fra PPR 09-12-2026.;;
+tilbudsfeltvaerdi;Institutionstype|Særl. bh.;Særl. bh.;Særlig bhv;Særlig bhv;map;Oprettet i SBSYS som 'Særlig bhv'. Svar fra PPR 09-12-2026.;;
