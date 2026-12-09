@@ -283,3 +283,19 @@ def test_az_ident_er_7_eller_8_tegn(vaerdi, az):
     assert find_az_loader(vaerdi) == az
     if az:
         assert sy.navn_uden_az(vaerdi) == "Anne Hansen"
+
+
+def test_navnet_i_en_rettelse_bruges_som_navn():
+    """09-12-2026: rettet til "Navn (az)" gav AZ-identen som navn i tabellen,
+    og LIS opretter valgmuligheden med det navn."""
+    from konvertering.sagsbehandlere import noegle_raekker
+    r = {"go_vaerdi": "N. N (Inaktiv)", "foreslaaet_az": "", "foreslaaet_navn": "",
+         "status": "afklar", "godkendt": "", "rettet_vaerdi": "Ny Navnesen (az12345)",
+         "kommentar": ""}
+    raekker, _ = noegle_raekker([r])
+    assert raekker[0]["vaerdimulighed_external_key"] == "az12345"
+    assert raekker[0]["vaerdimulighed_navn"] == "Ny Navnesen"
+    assert raekker[0]["kommentar"] == ""
+    # Kun en AZ-ident i rettelsen: som før.
+    raekker, _ = noegle_raekker([{**r, "rettet_vaerdi": "az12345"}])
+    assert raekker[0]["vaerdimulighed_navn"] == "az12345"

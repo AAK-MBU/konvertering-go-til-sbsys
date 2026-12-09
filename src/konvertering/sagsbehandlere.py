@@ -444,6 +444,13 @@ VAERDILISTE_NOEGLE = "v_bruger_ppr"   # LIS' sagsbehandler-værdiliste (27-11-20
 GO_FELTNAVN = "Sagsbehandler"
 
 
+def _navn_i_rettelse(rettet: str) -> str:
+    """"Navn (az12345)" -> "Navn". Kun en AZ-ident, eller intet -> ""."""
+    navn = re.sub(r"\(?\s*(?<![a-z0-9])az[a-z0-9]{5,6}(?![a-z0-9])\s*\)?", " ",
+                  rettet, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", navn).strip()
+
+
 def noegle_raekker(gennemsyn: list[dict[str, str]]) -> tuple[list[dict[str, str]], int]:
     """Rækker til map.vaerdilistemulighed fra det GENNEMGÅEDE gennemsyn.
 
@@ -471,6 +478,11 @@ def noegle_raekker(gennemsyn: list[dict[str, str]]) -> tuple[list[dict[str, str]
         set_go.add(go)
         foreslaaet = (r.get("foreslaaet_az") or "").strip().casefold()
         navn = (r.get("foreslaaet_navn") or "").strip() if foreslaaet == az else ""
+        if not navn:
+            # Rettet til "Navn (az12345)": navnet står i rettelsen selv (09-12-2026).
+            # Før blev AZ-identen brugt som navn, og LIS opretter valgmuligheden
+            # med netop det navn.
+            navn = _navn_i_rettelse(r.get("rettet_vaerdi") or "")
         ud.append({
             "liste": LISTE,
             "go_feltnavn": GO_FELTNAVN,
