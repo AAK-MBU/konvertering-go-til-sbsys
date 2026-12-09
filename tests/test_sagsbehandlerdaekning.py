@@ -65,3 +65,33 @@ def test_filen_maa_ikke_ligge_i_repoet(tmp_path, monkeypatch):
     args = SimpleNamespace(sagsbehandlere=Path(cli.SQL_MAPPE.parent / "rapporter" / "sb.xlsx"),
                            daekning=False, forslag=False, brugere=False)
     assert cli._kontroller(None, args) == 2
+
+
+def test_sagsbehandlere_gem_samler_flere_runder(tmp_path, monkeypatch):
+    """Et nyt gennemsyn med kun de nye stavemåder må ikke slette de gamle
+    (09-12-2026): alle runder gemmes samlet, og den sidste fil vinder."""
+    from types import SimpleNamespace
+
+    from konvertering import cli
+    from konvertering import sagsbehandlere as sb
+    from konvertering import vaerdimapning as vm
+
+    gammel, ny = tmp_path / "runde1.xlsx", tmp_path / "runde2.xlsx"
+    gammel.write_text("x")
+    ny.write_text("x")
+    indhold = {
+        gammel.name: [{"go_feltvaerdi": "A", "vaerdimulighed_external_key": "az11111"},
+                      {"go_feltvaerdi": "B", "vaerdimulighed_external_key": "az22222"}],
+        ny.name: [{"go_feltvaerdi": "B", "vaerdimulighed_external_key": "az33333"},
+                  {"go_feltvaerdi": "C", "vaerdimulighed_external_key": "az44444"}],
+    }
+    monkeypatch.setattr(sb, "laes_gennemsyn", lambda sti: sti.name)
+    monkeypatch.setattr(sb, "noegle_raekker", lambda navn: (indhold[navn], 0))
+    gemt = {}
+    monkeypatch.setattr(vm, "gem_i_db", lambda db, r, kilde, lister: gemt.update(r=r) or len(r))
+    monkeypatch.setattr(cli, "Database", lambda *_: SimpleNamespace(luk=lambda: None))
+    monkeypatch.setattr(cli.Settings, "fra_environment", lambda: SimpleNamespace(db=None))
+
+    assert cli._vaerdier_sagsbehandlere_gem(SimpleNamespace(fil=[gammel, ny])) == 0
+    assert {r["go_feltvaerdi"]: r["vaerdimulighed_external_key"] for r in gemt["r"]} == {
+        "A": "az11111", "B": "az33333", "C": "az44444"}

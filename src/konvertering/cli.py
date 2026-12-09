@@ -532,7 +532,10 @@ def _parser() -> argparse.ArgumentParser:
         "sagsbehandlere-gem",
         help="Gem det GENNEMGÅEDE sagsbehandlere-gennemsyn i nøgletabellen "
              "(map.vaerdilistemulighed): GO-stavemåde -> AZ-ident")
-    v_sbg.add_argument("fil", type=Path, help="Det gennemgåede sagsbehandlere-gennemsyn.xlsx")
+    v_sbg.add_argument("fil", type=Path, nargs="+",
+                       help="De gennemgåede sagsbehandlere-gennemsyn.xlsx. Flere filer gemmes "
+                            "SAMMEN (fx første runde + en ny runde); står samme stavemåde i "
+                            "flere, vinder den sidste fil. Listen i tabellen erstattes helt")
 
     v_sys = v_under.add_parser(
         "systembrugere",
@@ -1005,17 +1008,34 @@ def _vaerdier_sagsbehandlere_gem(args: argparse.Namespace) -> int:
     from . import sagsbehandlere as sb
     from . import vaerdimapning as vm
 
-    if not args.fil.exists():
-        print(f"Findes ikke: {args.fil}", file=sys.stderr)
-        return 2
-    try:
-        raekker, udeladt = sb.noegle_raekker(sb.laes_gennemsyn(args.fil))
-    except ValueError as e:
-        print(f"Intet gemt. {e}", file=sys.stderr)
-        return 1
+    filer = args.fil if isinstance(args.fil, list) else [args.fil]
+    for sti in filer:
+        if not sti.exists():
+            print(f"Findes ikke: {sti}", file=sys.stderr)
+            return 2
+    # Tabellens liste ERSTATTES. Et nyt gennemsyn med kun de nye stavemåder
+    # alene ville slette alle tidligere afklarede (09-12-2026) — derfor
+    # gemmes alle runder samlet. Samme stavemåde: den sidste fil vinder.
+    pr_stavemaade: dict[str, dict[str, str]] = {}
+    udeladt = 0
+    for sti in filer:
+        try:
+            raekker, ud_fil = sb.noegle_raekker(sb.laes_gennemsyn(sti))
+        except ValueError as e:
+            print(f"Intet gemt. {sti.name}: {e}", file=sys.stderr)
+            return 1
+        udeladt += ud_fil
+        for r in raekker:
+            pr_stavemaade[r["go_feltvaerdi"]] = r
+        print(f"  {sti.name}: {len(raekker)} afklarede stavemåder")
+    raekker = list(pr_stavemaade.values())
+    if len(filer) == 1:
+        print("OBS: kun én fil. Står tidligere runders stavemåder ikke i den, slettes de "
+              "fra tabellen. Angiv alle gennemgåede filer, hvis det ikke er meningen.")
     db = Database(Settings.fra_environment().db)
     try:
-        antal = vm.gem_i_db(db, raekker, args.fil.name, lister=[sb.LISTE])
+        antal = vm.gem_i_db(db, raekker, ", ".join(f.name for f in filer)[:400],
+                            lister=[sb.LISTE])
     finally:
         db.luk()
     personer = len({r["vaerdimulighed_external_key"] for r in raekker})
