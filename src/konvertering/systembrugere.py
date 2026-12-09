@@ -173,3 +173,37 @@ def opsummering(brugere: list[Systembruger]) -> Counter:
     c["navn afviger"] = sum(1 for s in brugere if "afviger" in s.kommentar)
     c["ingen AZ"] = sum(1 for s in brugere if not s.az)
     return c
+
+
+# --- de nye rækker til LIS (09-12-2026) ---------------------------------------
+
+def noegler_i_tabellen(db) -> set[str]:  # noqa: ANN001
+    """AZ-identerne der står på listen nu (før en ny gemning)."""
+    return {str(r["az"]).strip().casefold() for r in db.hent_alle(
+        "SELECT vaerdimulighed_external_key AS az FROM map.vaerdilistemulighed "
+        "WHERE liste = ?", LISTE) if r.get("az")}
+
+
+def nye_raekker_i_tabellen(db, foer: set[str]) -> list[dict]:  # noqa: ANN001
+    """Listens rækker NU, hvis AZ-ident ikke stod der før — med alle tabellens
+    kolonner i tabellens rækkefølge."""
+    return [r for r in db.hent_alle(
+        "SELECT * FROM map.vaerdilistemulighed WHERE liste = ? "
+        "ORDER BY vaerdilistemulighed_id", LISTE)
+        if str(r.get("vaerdimulighed_external_key") or "").strip().casefold() not in foer]
+
+
+def skriv_tabelraekker(raekker: list[dict], sti: Path) -> Path:
+    import openpyxl
+
+    bog = openpyxl.Workbook()
+    ark = bog.active
+    ark.title = LISTE
+    if raekker:
+        kolonner = list(raekker[0])
+        ark.append(kolonner)
+        for r in raekker:
+            ark.append([r[k] for k in kolonner])
+    sti.parent.mkdir(parents=True, exist_ok=True)
+    bog.save(sti)
+    return sti

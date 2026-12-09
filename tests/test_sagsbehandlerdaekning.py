@@ -195,3 +195,23 @@ def test_liste_kolonnen_viser_den_rigtige_liste(tmp_path):
     ark = openpyxl.load_workbook(sti).active
     assert [ark.cell(r, 1).value for r in (2, 3)] == ["systembruger + sagsbehandler",
                                                       "systembruger"]
+
+
+def test_nye_systembrugere_findes_mod_tabellen_foer(tmp_path):
+    from types import SimpleNamespace
+
+    import openpyxl
+
+    from konvertering import systembrugere as sy
+    foer = [{"az": "az11111"}, {"az": "AZ22222"}]
+    efter = [{"vaerdilistemulighed_id": 1, "liste": "systembruger",
+              "vaerdimulighed_external_key": "az11111"},
+             {"vaerdilistemulighed_id": 2, "liste": "systembruger",
+              "vaerdimulighed_external_key": "az33333"}]
+    db = SimpleNamespace(hent_alle=lambda sql, *p: efter if "SELECT *" in sql else foer)
+    assert sy.noegler_i_tabellen(db) == {"az11111", "az22222"}
+    nye = sy.nye_raekker_i_tabellen(db, {"az11111", "az22222"})
+    assert [r["vaerdimulighed_external_key"] for r in nye] == ["az33333"]
+    ark = openpyxl.load_workbook(sy.skriv_tabelraekker(nye, tmp_path / "n.xlsx")).active
+    assert [c.value for c in ark[1]] == ["vaerdilistemulighed_id", "liste",
+                                         "vaerdimulighed_external_key"]

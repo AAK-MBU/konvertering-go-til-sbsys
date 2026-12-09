@@ -997,12 +997,18 @@ def _vaerdier_systembrugere(args: argparse.Namespace) -> int:
     if args.gem_db:
         db = Database(Settings.fra_environment().db)
         try:
+            # Hvem stod der i forvejen? De nye skal gives til LIS (09-12-2026),
+            # og bagefter kan tabellen ikke skelne dem: kilde er ens for alle.
+            foer = sy.noegler_i_tabellen(db)
             antal = vm.gem_i_db(db, sy.noegle_raekker(brugere),
                                 ", ".join(lister)[:400], lister=[sy.LISTE])
+            nye = sy.nye_raekker_i_tabellen(db, foer)
         finally:
             db.luk()
         print(f"  gemt i db:  map.vaerdilistemulighed (liste '{sy.LISTE}', {antal} rækker, "
               f"kun klar, erstattet)")
+        nye_sti = sy.skriv_tabelraekker(nye, mappe / "systembrugere-nye-til-lis.xlsx")
+        print(f"  nye i forhold til før: {len(nye)} rækker (som i tabellen) -> {nye_sti}")
     return 0
 
 
