@@ -459,6 +459,10 @@ def noegle_raekker(gennemsyn: list[dict[str, str]]) -> tuple[list[dict[str, str]
     udeladt = 0
     set_go: set[str] = set()
     for r in gennemsyn:
+        # personer-gennemsyn.xlsx (09-12-2026): en person der KUN mangler som
+        # bruger i SBSYS, hører ikke i LIS' sagsbehandler-liste.
+        if (r.get("mangler_i_indsatsliste") or "").strip().casefold() == "nej":
+            continue
         az = find_az(endelig_az(r) or "")
         go = r["go_vaerdi"].strip()
         if not az or go in set_go:

@@ -59,6 +59,9 @@ def laes_liste(sti: Path) -> list[str]:
 
     bog = openpyxl.load_workbook(sti, read_only=True, data_only=True)
     try:
+        hoved = [_tekst(h) for h in next(bog.worksheets[0].iter_rows(values_only=True), ())]
+        if "foreslaaet_az" in hoved and "mangler_bruger_i_sbsys" in hoved:
+            return _fra_personer_gennemsyn(bog.worksheets[0], hoved)
         ud: list[str] = []
         for nr, r in enumerate(bog.worksheets[0].iter_rows(values_only=True)):
             v = _tekst(r[0]) if r else ""
@@ -68,6 +71,23 @@ def laes_liste(sti: Path) -> list[str]:
         return ud
     finally:
         bog.close()
+
+
+def _fra_personer_gennemsyn(ark, hoved: list[str]) -> list[str]:  # noqa: ANN001
+    """personer-gennemsyn.xlsx (09-12-2026): de GODKENDTE rækker der mangler
+    som bruger i SBSYS, som "Navn (az)"."""
+    from .sagsbehandlere import endelig_az
+
+    ud = []
+    for r in ark.iter_rows(min_row=2, values_only=True):
+        d = {h: _tekst(r[i]) if i < len(r) else "" for i, h in enumerate(hoved) if h}
+        if d.get("mangler_bruger_i_sbsys", "").casefold() != "ja":
+            continue
+        az = find_az(endelig_az(d) or "")
+        if az:
+            navn = d.get("foreslaaet_navn", "")
+            ud.append(f"{navn} ({az})" if navn else az)
+    return ud
 
 
 def byg(lister: dict[str, list[str]], personer: dict[str, Person]) -> list[Systembruger]:

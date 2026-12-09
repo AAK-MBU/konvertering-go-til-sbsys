@@ -2080,6 +2080,14 @@ def _kontroller_sagsbehandlere(kontekst, sti: Path,  # noqa: ANN001
     if personer is not None:
         sd.marker_aktive(fund, personer)
     sd.skriv(fund, sti)
+    paa_lister = {
+        liste: {str(r["az"]).strip().casefold() for r in kontekst.db.hent_alle(
+            "SELECT DISTINCT vaerdimulighed_external_key AS az FROM map.vaerdilistemulighed "
+            "WHERE liste = ?", liste) if r.get("az")}
+        for liste in ("systembruger", "sagsbehandler")}
+    person_raekker = sd.personer(fund, personer, paa_lister["systembruger"],
+                                 paa_lister["sagsbehandler"])
+    person_sti = sd.skriv_personer(person_raekker, sti.parent / "personer-gennemsyn.xlsx")
     tekster = {
         sd.AZ_I_VAERDIEN: "koblet: AZ i GO-værdien",
         sd.NOEGLETABEL: "koblet: via nøgletabellen",
@@ -2102,6 +2110,11 @@ def _kontroller_sagsbehandlere(kontekst, sti: Path,  # noqa: ANN001
                 print(f"  {enhed + ': ' + lis:34}{pers:>9}{antal:>9}{aabne:>10}")
     print(f"\nDe ikke-koblede (navne): {sti}")
     print("Fanen 'Sagsbehandler' kan gives direkte til `konv vaerdier sagsbehandlere`.")
+    print(f"\nPersoner der mangler som bruger og/eller i indsatslisten: {len(person_raekker)} "
+          f"(heraf aktive: {sum(p.lis == sd.AKTIV for p in person_raekker)})")
+    print(f"  gennemsyn: {person_sti}")
+    print("  x i 'godkendt' = opret. Gem bagefter med sagsbehandlere-gem (indsatslisten) og "
+          "systembrugere (brugere), sammen med de tidligere filer.")
     return 0
 
 

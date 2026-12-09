@@ -125,3 +125,65 @@ def test_aktive_markeres_efter_brugerlisten():
     o = sd.aktive_opsummering(fund)[sd.SAG]
     assert o[sd.AKTIV] == (1, 12, 9), "én person, to stavemåder"
     assert o[sd.INAKTIV] == (1, 5, 0) and o[sd.IKKE_I_LISTEN] == (1, 1, 1)
+
+
+# --- personer-gennemsyn (09-12-2026) -----------------------------------------
+
+def _person_fil(tmp_path):
+    from datetime import date
+    from types import SimpleNamespace
+    fund = [
+        # Aktiv, mangler som bruger (PPR) og i indsatslisten, to stavemåder.
+        sd.Fund(sd.SAG, "Anne A (az11111)", 9, sd.AZ_UKENDT, "az11111", 8, 1, organisering="PPR"),
+        sd.Fund(sd.SAG, "A. A", 1, sd.AZ_UKENDT, "az11111", 1, 0, organisering="BOR"),
+        sd.Fund(sd.INDSATS, "Anne A (az11111)", 4, sd.AZ_UKENDT, "az11111", 3, 1),
+        # Inaktiv, mangler kun som bruger.
+        sd.Fund(sd.SAG, "Bo B (az22222)", 2, sd.AZ_UKENDT, "az22222", 0, 2, organisering="EMN"),
+        # Koblede og ukendte stavemåder kommer ikke med.
+        sd.Fund(sd.SAG, "Cille (az33333)", 5, sd.AZ_I_VAERDIEN, "az33333", 5, 0),
+        sd.Fund(sd.SAG, "Initialer", 5, sd.UKENDT),
+    ]
+    lis = {"az11111": SimpleNamespace(seneste_navn="Anne Andersen", aktiv=True, slutdato=None),
+           "az22222": SimpleNamespace(seneste_navn="Bo Berg", aktiv=False,
+                                      slutdato=date(2024, 6, 30))}
+    raekker = sd.personer(fund, lis, {"az22222"}, set())
+    return raekker, sd.skriv_personer(raekker, tmp_path / "personer-gennemsyn.xlsx")
+
+
+def test_personer_samles_pr_az_aktive_foerst(tmp_path):
+    raekker, _ = _person_fil(tmp_path)
+    assert [p.az for p in raekker] == ["az11111", "az22222"]
+    anne, bo = raekker
+    assert anne.go_vaerdi == "Anne A (az11111)", "stavemåden med flest sager"
+    assert (anne.mangler_bruger, anne.mangler_i_listen) == (True, True)
+    assert (anne.sager_aabne, anne.indsatser_aabne) == (9, 3)
+    assert anne.organisering == {"PPR", "BOR"} and anne.lis == sd.AKTIV
+    assert (bo.mangler_bruger, bo.mangler_i_listen, bo.i_systembruger) == (True, False, True)
+
+
+def _godkend_alle(sti):
+    import openpyxl
+    bog = openpyxl.load_workbook(sti)
+    ark = bog.active
+    kol = [c.value for c in ark[1]].index("godkendt") + 1
+    for r in range(2, ark.max_row + 1):
+        ark.cell(r, kol, "x")
+    bog.save(sti)
+
+
+def test_sagsbehandlere_gem_tager_kun_dem_der_mangler_i_indsatslisten(tmp_path):
+    from konvertering import sagsbehandlere as sb
+    _, sti = _person_fil(tmp_path)
+    assert sb.noegle_raekker(sb.laes_gennemsyn(sti))[0] == [], "intet uden x i godkendt"
+    _godkend_alle(sti)
+    raekker, _ = sb.noegle_raekker(sb.laes_gennemsyn(sti))
+    assert [r["vaerdimulighed_external_key"] for r in raekker] == ["az11111"]
+    assert raekker[0]["vaerdimulighed_navn"] == "Anne Andersen"
+
+
+def test_systembrugere_tager_kun_dem_der_mangler_som_bruger(tmp_path):
+    from konvertering import systembrugere as sy
+    _, sti = _person_fil(tmp_path)
+    assert sy.laes_liste(sti) == []
+    _godkend_alle(sti)
+    assert sy.laes_liste(sti) == ["Anne Andersen (az11111)", "Bo Berg (az22222)"]

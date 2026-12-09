@@ -75,6 +75,7 @@ class Fund:
     aabne: int = 0        # heraf på åbne sager
     lukkede: int = 0      # heraf på lukkede sager
     lis: str = ""         # aktiv | inaktiv | ikke i brugerlisten ("" = ikke tjekket)
+    organisering: str = ""  # sagernes område (PPR, BOR, EMN), kun for sager
 
 
 AKTIV = "aktiv"
@@ -140,11 +141,12 @@ def klassificer_indsats(go: str, kodelister: Any, i_listen: Any,
 def _sagernes_vaerdier(db: Any) -> list[dict[str, Any]]:
     """Pr. sagsbehandlerværdi og sagsstatus."""
     return db.hent_alle(
-        "SELECT LTRIM(RTRIM(Sagsbehandler)) AS vaerdi, Sagsstatus AS status, COUNT(*) AS antal "
+        "SELECT LTRIM(RTRIM(Sagsbehandler)) AS vaerdi, Sagsstatus AS status, "
+        "Organisering AS organisering, COUNT(*) AS antal "
         "FROM GOStaging.dbo.Cases "
         "WHERE ISNULL(Organisering, N'') <> N'ELM' "
         "AND NULLIF(LTRIM(RTRIM(Sagsbehandler)), N'') IS NOT NULL "
-        "GROUP BY LTRIM(RTRIM(Sagsbehandler)), Sagsstatus")
+        "GROUP BY LTRIM(RTRIM(Sagsbehandler)), Sagsstatus, Organisering")
 
 
 def _indsatsernes_vaerdier(db: Any) -> list[dict[str, Any]]:
@@ -193,10 +195,16 @@ def koer(k: Any) -> list[Fund]:
     # Sagerne: SBSYS-brugere.
     brugere = BrugerOpslag(k)
     tabel = brugere.noegletabel()
-    sager = _saml(_sagernes_vaerdier(k.db), lambda r: str(r["vaerdi"]))
+    sag_raekker = _sagernes_vaerdier(k.db)
+    omraader: dict[str, set[str]] = defaultdict(set)
+    for r in sag_raekker:
+        if r.get("organisering"):
+            omraader[str(r["vaerdi"])].add(str(r["organisering"]).strip())
+    sager = _saml(sag_raekker, lambda r: str(r["vaerdi"]))
     for i, (go, c) in enumerate(sorted(sager.items()), 1):
         kat, az = klassificer_sag(go, tabel, lambda a: brugere.bruger_id(a) is not None)
-        fund.append(Fund(SAG, go, sum(c.values()), kat, az, c[AABEN], c[LUKKET]))
+        fund.append(Fund(SAG, go, sum(c.values()), kat, az, c[AABEN], c[LUKKET],
+                         organisering=", ".join(sorted(omraader[go]))))
         if i % 200 == 0:
             log.info("Sager: %d/%d sagsbehandlerværdier tjekket", i, len(sager))
 
@@ -262,6 +270,119 @@ def skriv(fund: list[Fund], sti: Path) -> Path:
                     key=lambda f: (f.kilde, f.kategori, -f.aabne, -f.antal, f.go_vaerdi)):
         ikke.append([f.kilde, f.kategori, f.go_vaerdi, f.az, f.lis, f.antal, f.aabne,
                      f.lukkede])
+    sti.parent.mkdir(parents=True, exist_ok=True)
+    bog.save(sti)
+    return sti
+
+
+# --- personer-gennemsyn (09-12-2026) ---------------------------------------
+#
+# Én række pr. person (AZ-ident) der mangler som bruger i SBSYS og/eller i
+# LIS' sagsbehandler-liste på indsatser. Samme form som
+# sagsbehandlere-gennemsyn.xlsx, så de eksisterende værktøjer kan læse den:
+#
+#   sagsbehandlere-gem  tager godkendte rækker med mangler_i_indsatsliste = ja
+#   systembrugere       tager godkendte rækker med mangler_bruger_i_sbsys = ja
+#
+# Status er altid 'forslag': intet kommer med uden et x i 'godkendt'.
+
+PERSON_KOLONNER = [
+    "liste", "go_vaerdi", "foreslaaet_az", "foreslaaet_navn", "aktiv", "slutdato",
+    "status", "overfoert", "begrundelse", "kandidater", "godkendt", "rettet_vaerdi",
+    "kommentar",
+    "mangler_bruger_i_sbsys", "mangler_i_indsatsliste", "organisering",
+    "sager_aabne", "sager_lukkede", "indsatser_aabne", "indsatser_lukkede",
+    "i_systembruger_listen", "i_sagsbehandler_listen"]
+MANGLER_BRUGER = "mangler_bruger_i_sbsys"
+MANGLER_INDSATSLISTE = "mangler_i_indsatsliste"
+
+
+@dataclass
+class PersonRaekke:
+    az: str
+    go_vaerdi: str = ""
+    navn: str = ""
+    aktiv: str = ""
+    slutdato: str = ""
+    lis: str = ""
+    mangler_bruger: bool = False
+    mangler_i_listen: bool = False
+    organisering: set = None  # type: ignore[assignment]
+    sager_aabne: int = 0
+    sager_lukkede: int = 0
+    indsatser_aabne: int = 0
+    indsatser_lukkede: int = 0
+    i_systembruger: bool = False
+    i_sagsbehandler: bool = False
+
+    def __post_init__(self) -> None:
+        if self.organisering is None:
+            self.organisering = set()
+
+
+def personer(fund: list[Fund], lis: dict[str, Any] | None,
+             systembruger_az: set[str], sagsbehandler_az: set[str]) -> list[PersonRaekke]:
+    """De ikke-koblede med en kendt AZ, samlet pr. person."""
+    pr_az: dict[str, PersonRaekke] = {}
+    for f in fund:
+        if f.kategori != AZ_UKENDT or not f.az:
+            continue
+        az = f.az.casefold()
+        p = pr_az.setdefault(az, PersonRaekke(az))
+        # Stavemåden med flest sager/indsatser står som go_vaerdi.
+        if not p.go_vaerdi or f.antal > getattr(p, "_bedste", 0):
+            p.go_vaerdi = f.go_vaerdi
+            p._bedste = f.antal  # type: ignore[attr-defined]
+        if f.kilde == SAG:
+            p.mangler_bruger = True
+            p.sager_aabne += f.aabne
+            p.sager_lukkede += f.lukkede
+            p.organisering.update(o.strip() for o in f.organisering.split(",") if o.strip())
+        else:
+            p.mangler_i_listen = True
+            p.indsatser_aabne += f.aabne
+            p.indsatser_lukkede += f.lukkede
+    for p in pr_az.values():
+        person = (lis or {}).get(p.az)
+        if person is not None:
+            p.navn = person.seneste_navn
+            p.aktiv = "ja" if person.aktiv else "nej"
+            p.slutdato = f"{person.slutdato:%d-%m-%Y}" if person.slutdato else ""
+            p.lis = AKTIV if person.aktiv else INAKTIV
+        else:
+            p.lis = IKKE_I_LISTEN if lis is not None else ""
+        p.i_systembruger = p.az in systembruger_az
+        p.i_sagsbehandler = p.az in sagsbehandler_az
+    return sorted(pr_az.values(), key=lambda p: (
+        p.lis != AKTIV, -(p.sager_aabne + p.indsatser_aabne), p.navn.casefold()))
+
+
+def skriv_personer(raekker: list[PersonRaekke], sti: Path) -> Path:
+    import openpyxl
+    from openpyxl.styles import Font
+
+    bog = openpyxl.Workbook()
+    ark = bog.active
+    ark.title = "personer"
+    ark.append(PERSON_KOLONNER)
+    for p in raekker:
+        mangler = []
+        if p.mangler_bruger:
+            mangler.append(f"ingen bruger i SBSYS ({p.sager_aabne} åbne sager)")
+        if p.mangler_i_listen:
+            mangler.append(f"ikke i indsatslisten ({p.indsatser_aabne} åbne indsatser)")
+        ark.append([
+            "sagsbehandler", p.go_vaerdi, p.az, p.navn, p.aktiv, p.slutdato,
+            "forslag", "", "; ".join(mangler) + (f"; {p.lis}" if p.lis else ""), "",
+            "", "", "",
+            "ja" if p.mangler_bruger else "nej", "ja" if p.mangler_i_listen else "nej",
+            ", ".join(sorted(p.organisering)),
+            p.sager_aabne, p.sager_lukkede, p.indsatser_aabne, p.indsatser_lukkede,
+            "ja" if p.i_systembruger else "nej", "ja" if p.i_sagsbehandler else "nej"])
+    for c in ark[1]:
+        c.font = Font(bold=True)
+    ark.freeze_panes = "A2"
+    ark.auto_filter.ref = ark.dimensions
     sti.parent.mkdir(parents=True, exist_ok=True)
     bog.save(sti)
     return sti
