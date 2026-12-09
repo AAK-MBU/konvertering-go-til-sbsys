@@ -404,6 +404,14 @@ def normaliser_listevaerdi(raa: str) -> str:
 
 def _omsaet(katalog, kodelister, kolonne, raa, felt: Felt, advar) -> dict[str, Any] | None:
     type_ = felt.vaerdi_type.casefold()
+    if type_ in ("datetime", "decimal", "int"):
+        # En rettelse i tilbudsfeltvaerdi.csv for en enkelt fejlindtastet værdi
+        # (09-12-2026, besluttet af PPR): AlderVedOprettelse "11,6" -> 11,
+        # Timer "Dialogmøde" -> 0. Kun eksplicitte rækker — intet gættes.
+        rettet = kodelister.slaa_op(VAERDI_LISTE, f"{kolonne}|{raa}", paakraevet=False) \
+            if hasattr(kodelister, "slaa_op") else None
+        if rettet:
+            raa = str(rettet).strip()
     if type_ == "datetime":
         d = dato(raa)
         if d is None:

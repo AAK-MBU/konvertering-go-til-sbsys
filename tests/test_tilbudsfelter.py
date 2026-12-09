@@ -453,3 +453,25 @@ def test_fuldbredde_citationstegn_finder_valgmuligheden():
     u = byg_feltvaerdier(katalog, m, "Psykolog", 1,
                          {"Indstillingsaarsag": "＂Følgeskab＂"})
     assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 615}]
+
+
+# --- rettelser af enkelte fejlindtastninger i tal-/datofelter (09-12-2026) ------
+
+def _med_rettelse(**rettelser: str) -> Kodelister:
+    k = _kodelister()
+    return Kodelister({**k._poster, **{("tilbudsfeltvaerdi", g): Opslag(v, "map")
+                                       for g, v in rettelser.items()}})
+
+
+def test_tekst_i_talfeltet_rettes_efter_mapningen():
+    """PPR: Timer "Dialogmøde" -> 0."""
+    katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+    u = byg_feltvaerdier(katalog, _med_rettelse(**{"Timer|Dialogmøde": "0"}), "ABA", 7,
+                         {"Timer": "Dialogmøde"})
+    assert u.felt_vaerdier == [{"tilbudFeltId": 55, "vaerdi": "0"}]
+    assert not u.advarsler
+
+
+def test_uden_rettelse_bliver_tekst_i_talfeltet_stadig_tom():
+    u = _byg("ABA", 7, {"Timer": "Dialogmøde"})
+    assert u.felt_vaerdier == [] and "tal" in u.advarsler[0].besked

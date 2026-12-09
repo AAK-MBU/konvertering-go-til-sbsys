@@ -258,3 +258,5 @@ tilbudsfeltvaerdi;Indstillingsaarsag|XXXFølgeskab efter tilbagevenden til almen
 tilbudsfeltvaerdi;BetegnelseSpecialklasse|XXXFokusskolen;XXXFokusskolen;Fokusskolen;Fokusskolen;map;Svar fra PPR 09-12-2026.;;
 tilbudsfeltvaerdi;"TypeAfEnkelteIntegration|""På Rette Vej"" -C";"""På Rette Vej"" -C";På Rette Vej-C;På Rette Vej-C;map;Oprettet i SBSYS med det navn. GO har fuldbredde-citationstegn, normaliseres før opslag. Svar fra PPR 09-12-2026.;;
 tilbudsfeltvaerdi;Institutionstype|Særl. bh.;Særl. bh.;Særlig bhv;Særlig bhv;map;Oprettet i SBSYS som 'Særlig bhv'. Svar fra PPR 09-12-2026.;;
+tilbudsfeltvaerdi;AlderVedOprettelse|11,6;11,6;11;11;map;Fejlindtastning paa een Boernesamtaler-indsats. Feltet er et heltal i SBSYS. PPR 09-12-2026: saettes til 11.;;
+tilbudsfeltvaerdi;Timer|Dialogmøde;Dialogmøde;0;0;map;Tekst i talfeltet paa Stoetteressourcer-indsatser. PPR 09-12-2026: saettes til 0.;;
