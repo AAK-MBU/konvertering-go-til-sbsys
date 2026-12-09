@@ -251,3 +251,5 @@ tilbudsfeltvaerdi;Bevillingssted|Århus Privatskole;Århus Privatskole;Århus Pr
 tilbudsfeltvaerdi;Bevillingssted|Rudolf Steiner-Skolen i Århus;Rudolf Steiner-Skolen i Århus;Rudolf Steiner-Skolen i Aarhus [instnr 751062];Rudolf Steiner-Skolen i Aarhus [instnr 751062];map;Fra distinkte_vaerdier-gennemsyn.xlsx (rettet), SBSYS-id 299, 24-11-2026.;;
 tilbudsfeltvaerdi;Skoleaar|15 - 16;15 - 16;15-16;15-16;map;Værdilisten for Skoleår (Gruppeforløb). GO og SBSYS staver forskelligt. Fra konverteringsarket (ny udgave 07-12-2026). ark Værdilister_manuelt.;;
 tilbudsfeltvaerdi;Skoleaar|20 - 21;20 - 21;20-21;20-21;map;Værdilisten for Skoleår (Gruppeforløb). GO og SBSYS staver forskelligt. Fra konverteringsarket (ny udgave 07-12-2026). ark Værdilister_manuelt.;;
+tilbudsfeltvaerdi;EkstraBevilling|1;1;Ja;Ja;map;Ekstra bevilling (Personlig assistance). GO har 1/0. Bekraeftet af sagsbehandlerne 09-12-2026: 1 = Ja.;;
+tilbudsfeltvaerdi;EkstraBevilling|0;0;Nej;Nej;map;Ekstra bevilling (Personlig assistance). GO har 1/0. Bekraeftet af sagsbehandlerne 09-12-2026: 0 = Nej.;;
