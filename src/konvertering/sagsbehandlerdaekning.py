@@ -53,6 +53,18 @@ SAG = "sag"
 INDSATS = "indsats"
 
 
+# GO's sagsstatus -> åben/lukket (som mapping/sagsstatus.csv: Active/Åben ->
+# Åben, Closed/Lukket -> Passiv). Alt andet (Draft, tom) tælles som "andet".
+AABEN = "aaben"
+LUKKET = "lukket"
+ANDET = "andet"
+_STATUS = {"active": AABEN, "åben": AABEN, "closed": LUKKET, "lukket": LUKKET}
+
+
+def status_gruppe(go_status: str | None) -> str:
+    return _STATUS.get((go_status or "").strip().casefold(), ANDET)
+
+
 @dataclass
 class Fund:
     kilde: str            # sag | indsats
@@ -60,6 +72,8 @@ class Fund:
     antal: int
     kategori: str
     az: str = ""
+    aabne: int = 0        # heraf på åbne sager
+    lukkede: int = 0      # heraf på lukkede sager
 
 
 def klassificer_sag(go: str, noegletabel: dict[str, str], findes: Any) -> tuple[str, str]:
@@ -94,20 +108,34 @@ def klassificer_indsats(go: str, kodelister: Any, i_listen: Any,
 
 
 def _sagernes_vaerdier(db: Any) -> list[dict[str, Any]]:
+    """Pr. sagsbehandlerværdi og sagsstatus."""
     return db.hent_alle(
-        "SELECT LTRIM(RTRIM(Sagsbehandler)) AS vaerdi, COUNT(*) AS antal "
+        "SELECT LTRIM(RTRIM(Sagsbehandler)) AS vaerdi, Sagsstatus AS status, COUNT(*) AS antal "
         "FROM GOStaging.dbo.Cases "
         "WHERE ISNULL(Organisering, N'') <> N'ELM' "
         "AND NULLIF(LTRIM(RTRIM(Sagsbehandler)), N'') IS NOT NULL "
-        "GROUP BY LTRIM(RTRIM(Sagsbehandler))")
+        "GROUP BY LTRIM(RTRIM(Sagsbehandler)), Sagsstatus")
 
 
 def _indsatsernes_vaerdier(db: Any) -> list[dict[str, Any]]:
+    """Pr. type, sagsbehandlerværdi og status på indsatsens SAG."""
     return db.hent_alle(
-        "SELECT Indholdstype AS type, LTRIM(RTRIM(Sagsbehandler)) AS vaerdi, COUNT(*) AS antal "
-        "FROM GOStaging.dbo.Foranstaltningsdata "
-        "WHERE NULLIF(LTRIM(RTRIM(Sagsbehandler)), N'') IS NOT NULL "
-        "GROUP BY Indholdstype, LTRIM(RTRIM(Sagsbehandler))")
+        "SELECT f.Indholdstype AS type, LTRIM(RTRIM(f.Sagsbehandler)) AS vaerdi, "
+        "c.Sagsstatus AS status, COUNT(*) AS antal "
+        "FROM GOStaging.dbo.Foranstaltningsdata AS f "
+        "LEFT JOIN GOStaging.dbo.Cases AS c ON c.GOSagsID = f.SagsId "
+        "WHERE NULLIF(LTRIM(RTRIM(f.Sagsbehandler)), N'') IS NOT NULL "
+        "GROUP BY f.Indholdstype, LTRIM(RTRIM(f.Sagsbehandler)), c.Sagsstatus")
+
+
+def _saml(raekker: list[dict[str, Any]], noegle: Any) -> dict[Any, Counter]:
+    """Rækker pr. status -> én Counter pr. nøgle med antal pr. statusgruppe."""
+    ud: dict[Any, Counter] = defaultdict(Counter)
+    for r in raekker:
+        n = noegle(r)
+        if n is not None:
+            ud[n][status_gruppe(r.get("status"))] += int(r["antal"])
+    return ud
 
 
 def _liste_pr_type(k: Any, katalog: Any) -> dict[str, int]:
@@ -135,23 +163,20 @@ def koer(k: Any) -> list[Fund]:
     # Sagerne: SBSYS-brugere.
     brugere = BrugerOpslag(k)
     tabel = brugere.noegletabel()
-    raekker = _sagernes_vaerdier(k.db)
-    for i, r in enumerate(raekker, 1):
-        go = str(r["vaerdi"])
+    sager = _saml(_sagernes_vaerdier(k.db), lambda r: str(r["vaerdi"]))
+    for i, (go, c) in enumerate(sorted(sager.items()), 1):
         kat, az = klassificer_sag(go, tabel, lambda a: brugere.bruger_id(a) is not None)
-        fund.append(Fund(SAG, go, int(r["antal"]), kat, az))
+        fund.append(Fund(SAG, go, sum(c.values()), kat, az, c[AABEN], c[LUKKET]))
         if i % 200 == 0:
-            log.info("Sager: %d/%d sagsbehandlerværdier tjekket", i, len(raekker))
+            log.info("Sager: %d/%d sagsbehandlerværdier tjekket", i, len(sager))
 
     # Indsatserne: valgmuligheder i LIS' liste.
     katalog = TilbudsfeltKatalog(k.bu_klient, k.endpoints)
     lister = _liste_pr_type(k, katalog)
-    pr_vaerdi: dict[tuple[int, str], int] = defaultdict(int)
-    for r in _indsatsernes_vaerdier(k.db):
-        liste_id = lister.get(str(r["type"]))
-        if liste_id is not None:
-            pr_vaerdi[(liste_id, str(r["vaerdi"]))] += int(r["antal"])
-    for (liste_id, go), antal in sorted(pr_vaerdi.items()):
+    pr_vaerdi = _saml(
+        _indsatsernes_vaerdier(k.db),
+        lambda r: (lister[str(r["type"])], str(r["vaerdi"])) if str(r["type"]) in lister else None)
+    for (liste_id, go), c in sorted(pr_vaerdi.items()):
         muligheder = katalog.muligheder(liste_id)
 
         def i_listen(az: str, liste_id: int = liste_id, muligheder: list = muligheder) -> bool:
@@ -163,21 +188,23 @@ def koer(k: Any) -> list[Fund]:
                        if str(m.get("vaerdiMulighed") or "").strip().casefold() == n) == 1
 
         kat, az = klassificer_indsats(go, k.kodelister, i_listen, unikt_navn)
-        fund.append(Fund(INDSATS, go, antal, kat, az))
+        fund.append(Fund(INDSATS, go, sum(c.values()), kat, az, c[AABEN], c[LUKKET]))
     return fund
 
 
-def opsummering(fund: list[Fund]) -> dict[str, dict[str, tuple[int, int]]]:
-    """kilde -> kategori -> (forskellige værdier, sager/indsatser)."""
-    ud: dict[str, dict[str, tuple[int, int]]] = {}
+def opsummering(fund: list[Fund]) -> dict[str, dict[str, tuple[int, int, int, int]]]:
+    """kilde -> kategori -> (forskellige værdier, i alt, heraf åbne, heraf lukkede)."""
+    ud: dict[str, dict[str, tuple[int, int, int, int]]] = {}
     for kilde in (SAG, INDSATS):
-        c_v: Counter = Counter()
-        c_a: Counter = Counter()
+        c: dict[str, list[int]] = {kat: [0, 0, 0, 0] for kat in KATEGORIER}
         for f in fund:
             if f.kilde == kilde:
-                c_v[f.kategori] += 1
-                c_a[f.kategori] += f.antal
-        ud[kilde] = {kat: (c_v[kat], c_a[kat]) for kat in KATEGORIER}
+                t = c[f.kategori]
+                t[0] += 1
+                t[1] += f.antal
+                t[2] += f.aabne
+                t[3] += f.lukkede
+        ud[kilde] = {kat: tuple(v) for kat, v in c.items()}  # type: ignore[misc]
     return ud
 
 
@@ -199,10 +226,11 @@ def skriv(fund: list[Fund], sti: Path) -> Path:
     for go in sorted({f.go_vaerdi for f in fund if f.kategori == UKENDT}, key=str.casefold):
         ark.append([go])
     ikke = bog.create_sheet("ikke_koblet")
-    ikke.append(["kilde", "kategori", "go_vaerdi", "az", "antal"])
+    ikke.append(["kilde", "kategori", "go_vaerdi", "az", "antal", "paa_aabne_sager",
+                 "paa_lukkede_sager"])
     for f in sorted((f for f in fund if f.kategori not in KOBLET),
-                    key=lambda f: (f.kilde, f.kategori, -f.antal, f.go_vaerdi)):
-        ikke.append([f.kilde, f.kategori, f.go_vaerdi, f.az, f.antal])
+                    key=lambda f: (f.kilde, f.kategori, -f.aabne, -f.antal, f.go_vaerdi)):
+        ikke.append([f.kilde, f.kategori, f.go_vaerdi, f.az, f.antal, f.aabne, f.lukkede])
     sti.parent.mkdir(parents=True, exist_ok=True)
     bog.save(sti)
     return sti

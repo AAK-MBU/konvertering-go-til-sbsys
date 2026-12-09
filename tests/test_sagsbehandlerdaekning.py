@@ -45,11 +45,12 @@ def test_indsats_klassificeres_som_sagsbehandlerfeltet(go, tabel, i_listen, navn
 def test_opsummering_og_fil(tmp_path):
     import openpyxl
     fund = [sd.Fund(sd.SAG, "A (az12345)", 10, sd.AZ_I_VAERDIEN, "az12345"),
-            sd.Fund(sd.SAG, "Ukendt Navn", 3, sd.UKENDT),
+            sd.Fund(sd.SAG, "Ukendt Navn", 3, sd.UKENDT, "", 1, 2),
             sd.Fund(sd.INDSATS, "Ukendt Navn", 5, sd.UKENDT),
             sd.Fund(sd.INDSATS, "az11111", 2, sd.AZ_UKENDT, "az11111")]
     o = sd.opsummering(fund)
-    assert o[sd.SAG][sd.AZ_I_VAERDIEN] == (1, 10) and o[sd.INDSATS][sd.UKENDT] == (1, 5)
+    assert o[sd.SAG][sd.AZ_I_VAERDIEN] == (1, 10, 0, 0) and o[sd.INDSATS][sd.UKENDT] == (1, 5, 0, 0)
+    assert o[sd.SAG][sd.UKENDT] == (1, 3, 1, 2)
     bog = openpyxl.load_workbook(sd.skriv(fund, tmp_path / "sb.xlsx"))
     assert [r[0] for r in bog["Sagsbehandler"].iter_rows(values_only=True)] == [
         "Sagsbehandler", "Ukendt Navn"], "én gang, selv om den står på både sag og indsats"
@@ -95,3 +96,17 @@ def test_sagsbehandlere_gem_samler_flere_runder(tmp_path, monkeypatch):
     assert cli._vaerdier_sagsbehandlere_gem(SimpleNamespace(fil=[gammel, ny])) == 0
     assert {r["go_feltvaerdi"]: r["vaerdimulighed_external_key"] for r in gemt["r"]} == {
         "A": "az11111", "B": "az33333", "C": "az44444"}
+
+
+def test_status_gruppe_foelger_sagsstatus_mappingen():
+    assert sd.status_gruppe("Active") == sd.status_gruppe("Åben") == sd.AABEN
+    assert sd.status_gruppe("Closed") == sd.status_gruppe("lukket") == sd.LUKKET
+    assert sd.status_gruppe("Draft") == sd.status_gruppe(None) == sd.ANDET
+
+
+def test_saml_fordeler_paa_status():
+    r = [{"vaerdi": "A", "status": "Active", "antal": 2},
+         {"vaerdi": "A", "status": "Closed", "antal": 5},
+         {"vaerdi": "B", "status": None, "antal": 1}]
+    c = sd._saml(r, lambda x: x["vaerdi"])
+    assert c["A"][sd.AABEN] == 2 and c["A"][sd.LUKKET] == 5 and c["B"][sd.ANDET] == 1

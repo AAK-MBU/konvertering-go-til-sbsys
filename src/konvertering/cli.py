@@ -2074,10 +2074,12 @@ def _kontroller_sagsbehandlere(kontekst, sti: Path) -> int:  # noqa: ANN001
     }
     for kilde, enhed, reserve in ((sd.SAG, "sager", "MBU-systemkontoen"),
                                   (sd.INDSATS, "indsatser", "tomt felt")):
-        print(f"\n{kilde.upper():34}{'værdier':>9}{enhed:>11}")
-        for kat, (vaerdier, antal) in sd.opsummering(fund)[kilde].items():
+        print(f"\n{kilde.upper():34}{'værdier':>9}{enhed:>11}{'på åbne':>10}{'på lukkede':>12}")
+        for kat, (vaerdier, antal, aabne, lukkede) in sd.opsummering(fund)[kilde].items():
             note = f"  -> {reserve}" if kat not in sd.KOBLET else ""
-            print(f"  {tekster[kat]:32}{vaerdier:>9}{antal:>11}{note}")
+            print(f"  {tekster[kat]:32}{vaerdier:>9}{antal:>11}{aabne:>10}{lukkede:>12}{note}")
+    print("(åbne = Active/Åben i GO, lukkede = Closed/Lukket; indsatser efter deres sags status. "
+          "Resten er fx Draft.)")
     print(f"\nDe ikke-koblede (navne): {sti}")
     print("Fanen 'Sagsbehandler' kan gives direkte til `konv vaerdier sagsbehandlere`.")
     return 0
