@@ -72,7 +72,9 @@ def _credential(ats: AutomationServer, navn: str) -> Credential | None:
     try:
         return Credential.get_by_name(ats, navn)
     except Exception as e:  # noqa: BLE001 — klientbiblioteket er ikke specifik
-        log.warning("Credential '%s' kunne ikke hentes: %s", navn, e)
+        # Kun debug: workerens .env er den normale kilde (09-12-2026). Mangler
+        # værdien BÅDE her og i .env, advarer _hent_credentials om netop den.
+        log.debug("Credential '%s' kunne ikke hentes: %s", navn, e)
         return None
 
 
@@ -99,12 +101,6 @@ def _hent_credentials(ats: AutomationServer) -> None:
     if bruger and bruger.username:
         os.environ.setdefault("SBSYS_USERNAME", bruger.username)
         os.environ.setdefault("SBSYS_PASSWORD", bruger.password or "")
-    else:
-        log.warning(
-            "Ingen credential 'sbsys-bruger'. SBSYS' snitflade kræver en "
-            "navngiven bruger; uden den svarer API'et 401. Opret den med "
-            "username = SBSYS-brugernavn og password = adgangskode."
-        )
 
     db = _credential(ats, "konv-database")
     if db and db.username:
@@ -113,6 +109,14 @@ def _hent_credentials(ats: AutomationServer) -> None:
         os.environ.setdefault("KONV_DB_KODEORD", db.password or "")
         for noegle, vaerdi in (db.data or {}).items():
             os.environ.setdefault(noegle, str(vaerdi))
+
+    # Advar kun om det der mangler BÅDE i credential-store og i workerens .env.
+    mangler = [n for n in ("SBSYS_CLIENT_ID", "SBSYS_USERNAME", "SBSYS_PASSWORD",
+                           "SBSYS_TOKEN_URL", "SBSYS_BASE_URL", "KONV_DB_SERVER")
+               if not os.environ.get(n)]
+    if mangler:
+        log.warning("Mangler i både Automation Servers credentials og workerens .env: %s",
+                    ", ".join(mangler))
 
 
 def _referencer_i_koeen(workqueue: Workqueue) -> set[str]:
