@@ -261,6 +261,7 @@ name = "go-til-sbsys"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "automation-server-client", marker = "python_full_version >= '3.13'" },
     { name = "httpx" },
     { name = "openpyxl" },
     { name = "pydantic" },
@@ -282,6 +283,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "automation-server-client", marker = "python_full_version >= '3.13'", git = "https://github.com/odense-rpa/automation-server-client.git" },
     { name = "automation-server-client", marker = "python_full_version >= '3.13' and extra == 'automation'", git = "https://github.com/odense-rpa/automation-server-client.git" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.4.1" },
