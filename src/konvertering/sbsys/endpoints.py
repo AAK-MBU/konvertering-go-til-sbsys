@@ -280,10 +280,11 @@ class Endpoints:
     def fra_fil(cls, sti: Path | None = None) -> Endpoints:
         sti = sti or (Path(os.environ["KONV_ENDPOINTS"]) if os.environ.get("KONV_ENDPOINTS") else None)
         if sti is None or not sti.exists():
-            log.warning(
-                "Ingen endpoints-fil fundet — bruger placeholder-stier. "
-                "Disse SKAL verificeres mod SBSYS' snitfladebeskrivelse."
-            )
+            # De indbyggede værdier er de verificerede (09-12-2026: identiske med
+            # den endpoints.toml de lokale live-test er kørt med). En fil er kun
+            # til at overstyre — fx i et andet miljø eller en ny SBSYS-version.
+            log.info("Ingen endpoints-fil (KONV_ENDPOINTS) — bruger de indbyggede stier "
+                     "og feltnavne")
             return cls()
         data = tomllib.loads(sti.read_text(encoding="utf-8"))
         operationer = {
