@@ -18,6 +18,7 @@ worker kører. Se src/konvertering/sagskoersel.py.
 
     Proces "Konv – PPR (fyld)"   parametre:  --boelge ppr --queue
     Proces "Konv – PPR"          parametre:  --boelge ppr --process [--live]
+    Én sag i køen (test)         parametre:  --queue --noegle PPR-2022-001817-004
 
 Uden --live gælder KONV_DRY_RUN fra workerens .env (sæt den til 1).
 
@@ -48,7 +49,7 @@ from konvertering.idmap import afslut_run, opret_run
 from konvertering.sagskoersel import (
     AFVENTER_BRUGER,
     SagsKoersel,
-    ufaerdige_sager,
+    boelgens_sager,
     workitem_reference,
     workitem_udfald,
 )
@@ -140,9 +141,10 @@ def _referencer_i_koeen(workqueue: Workqueue) -> set[str]:
 
 
 async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge: str) -> None:
-    """Læg ét workitem pr. GO-sag i bølgen der ikke er færdig.
+    """Læg ét workitem pr. GO-sag i bølgen (alle sager i stg.sag).
 
-    Færdige sager (sagen og alt dens indhold indlæst) kommer ikke med igen.
+    Behandlingen afgør hvad der allerede er konverteret: en færdig sag bliver
+    "complete" med det samme uden at sende noget (09-12-2026).
     """
     db = Database(settings.db)
     valgt_boelge = boelge.valider(db, valgt_boelge)
@@ -154,7 +156,7 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
     i_koeen = _referencer_i_koeen(workqueue)
 
     antal = allerede = 0
-    for raekke in ufaerdige_sager(db, valgt_boelge):
+    for raekke in boelgens_sager(db, valgt_boelge):
         noegle = str(raekke["kilde_noegle"])
         reference = workitem_reference(raekke.get("boelge"), noegle)
         if reference in i_koeen:
@@ -173,9 +175,33 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
     if antal == 0 and allerede == 0:
         # En tom kø ser ud som en vellykket kørsel i enhver rapport.
         raise boelge.TomBoelge(
-            f"Bølgen '{valgt_boelge}' har ingen ufærdige sager. Er extract kørt? "
+            f"Bølgen '{valgt_boelge}' har ingen sager i stg.sag. Er extract kørt? "
             f"Tjek bølgetildelingen og stg.v_boelge_mangler."
         )
+
+
+async def populate_one(workqueue: Workqueue, settings: Settings, noegle: str) -> None:
+    """``--queue --noegle <GOSagsID>``: læg kun denne ene sag i køen (09-12-2026).
+
+    Samme workitem som en hel bølges (reference ``<bølge>_<GOSagsID>``), så
+    ``--process`` behandler den som alle andre. Sagen skal stå i stg.sag.
+    """
+    db = Database(settings.db)
+    try:
+        raekke = db.hent_en("SELECT kilde_noegle, boelge FROM stg.sag WHERE kilde_noegle = ?",
+                            noegle)
+    finally:
+        db.luk()
+    if raekke is None:
+        raise boelge.TomBoelge(
+            f"Sagen {noegle} findes ikke i stg.sag. Er extract kørt (og med den rigtige kilde)?")
+    reference = workitem_reference(raekke.get("boelge"), noegle)
+    if reference in _referencer_i_koeen(workqueue):
+        log.info("Sagen står allerede i køen (%s) — ikke lagt igen", reference)
+        return
+    workqueue.add_item(data={"sag_noegle": noegle, "boelge": raekke.get("boelge")},
+                       reference=reference)
+    log.info("Lagde én sag i køen: %s", reference)
 
 
 async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boelge: str) -> None:
@@ -230,22 +256,32 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
         db.luk()
 
 
-def main() -> None:
+def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--boelge", required=True,
+    p.add_argument("--boelge", default=None,
                    help="Bølgekode: ppr, borgersager, emnesager eller digitale-mapper")
     # Samme flag som MBU's andre robotter (fx rpa-udskrivning-fritvalg):
     # --queue fylder køen, --process tømmer den. Begge kan gives; så fyldes
     # der først.
     p.add_argument("--queue", action="store_true", help="Fyld køen")
     p.add_argument("--process", action="store_true", help="Tøm køen")
+    p.add_argument("--noegle", default=None, metavar="GOSAGSID",
+                   help="Kun med --queue: læg kun denne ene GO-sag i køen. Sagen skal stå "
+                        "i stg.sag")
     p.add_argument("--live", action="store_true",
                    help="Send rigtigt til SBSYS. Uden flaget gælder KONV_DRY_RUN (standard 1)")
     args, ukendte = p.parse_known_args()
+    # Hver kørsel skal sige om den fylder eller tømmer køen (09-12-2026): der
+    # køres ingen kode uden at man ved hvilken af delene.
     if not (args.queue or args.process):
-        # Før 08-12-2026 betød "intet flag" at køen blev tømt. Nu skal det
-        # siges, ligesom i de andre robotter — en trigger uden flag gør intet.
         p.error("angiv --queue og/eller --process")
+    if args.noegle and not args.queue:
+        p.error("--noegle bruges kun med --queue: --queue --noegle <GOSagsID>, og derefter "
+                "--process som altid")
+    if args.noegle and args.process:
+        p.error("--noegle bruges kun med --queue. --process tømmer altid hele køen")
+    if not (args.boelge or args.noegle):
+        p.error("--queue/--process kræver --boelge (eller --queue --noegle <GOSagsID>)")
     if ukendte:
         # En stavefejl på triggeren (fx "--Live") må ikke ignoreres lydløst.
         log.warning("Ukendte parametre ignoreres: %s", " ".join(ukendte))
@@ -258,17 +294,25 @@ def main() -> None:
         # live slås til for én proces ad gangen, synligt i dens parametre.
         os.environ["KONV_DRY_RUN"] = "0"
     settings = Settings.fra_environment()
+    if not settings.dry_run:
+        # Krav der kun gælder når der faktisk sendes — som i `konv --live`.
+        settings.valider()
     opsaet_logging(settings)
-    log.info("Bølge %s: %s", args.boelge,
-             "DRY-RUN — intet sendes til SBSYS" if settings.dry_run else "LIVE — sendes til SBSYS")
-    workqueue = ats.workqueue()
+    tilstand = "DRY-RUN — intet sendes til SBSYS" if settings.dry_run else "LIVE — sendes til SBSYS"
 
+    if args.noegle:
+        log.info("Én sag i køen (%s)", args.noegle)
+        asyncio.run(populate_one(ats.workqueue(), settings, args.noegle.strip()))
+        return 0
+
+    log.info("Bølge %s: %s", args.boelge, tilstand)
+    workqueue = ats.workqueue()
     if args.queue:
         asyncio.run(populate_queue(workqueue, settings, args.boelge))
     if args.process:
         asyncio.run(process_workqueue(workqueue, settings, args.boelge))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
-    sys.exit(0)
+    sys.exit(main())

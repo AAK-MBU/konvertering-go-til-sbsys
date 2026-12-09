@@ -163,40 +163,18 @@ class SagsKoersel:
 # Her og ikke i automation/main.py: den kræver klientbiblioteket (Python 3.13)
 # og kan ikke importeres i testene. Det der skal testes, ligger derfor her.
 
-# Sager der IKKE er færdige: sagen mangler, eller den er indlæst men har
-# stadig dokumenter/indsatser i arbejdslisterne eller dokumenter uden fil.
-# Bølgen filtreres udenfor (hent_i_sider sætter sin egen parameter først).
-UFAERDIGE_SAGER = """(
-    SELECT s.kilde_noegle, s.boelge
-    FROM   stg.sag s
-    LEFT   JOIN konv.id_map m
-           ON  m.objekt_type  = 'sag'
-           AND m.kilde_system = 'GO'
-           AND m.kilde_noegle = s.kilde_noegle
-    WHERE  m.id_map_id IS NULL
-       OR  m.status IN ('pending', 'failed')
-       OR  (m.status = 'loaded' AND (
-               EXISTS (SELECT 1 FROM stg.v_dokumenter_til_indlaesning d
-                       WHERE d.sag_noegle = s.kilde_noegle)
-            OR EXISTS (SELECT 1 FROM stg.v_indsatser_til_indlaesning i
-                       WHERE i.sag_noegle = s.kilde_noegle)
-            OR EXISTS (SELECT 1 FROM stg.dokument d2
-                       LEFT JOIN konv.id_map dm
-                              ON  dm.objekt_type  = 'dokument'
-                              AND dm.kilde_noegle = d2.kilde_noegle
-                              AND dm.status       = 'loaded'
-                       WHERE d2.sag_noegle = s.kilde_noegle
-                         AND ISNULL(d2.fil_status, 'ok') <> 'ok'
-                         AND dm.id_map_id IS NULL)))
-) AS ufaerdige"""
-
 KOMPLET = "complete"
 AFVENTER_BRUGER = "pending_user"
 
 
-def ufaerdige_sager(db: Any, boelge: str) -> Any:
-    """Bølgens ufærdige sager, sideopdelt: (kilde_noegle, boelge)."""
-    return db.hent_i_sider(UFAERDIGE_SAGER, " AND boelge = ?", parametre=(boelge,))
+def boelgens_sager(db: Any, boelge: str) -> Any:
+    """ALLE bølgens sager i stg.sag, sideopdelt: (kilde_noegle, boelge).
+
+    Køen afgør ikke hvad der er færdigt — det gør behandlingen (09-12-2026).
+    En sag der allerede er konverteret, sendes intet for og bliver blot
+    "complete" med det samme; konv.id_map er historikken.
+    """
+    return db.hent_i_sider("stg.sag", " AND boelge = ?", parametre=(boelge,))
 
 
 def workitem_reference(boelge: str | None, sag_noegle: str) -> str:

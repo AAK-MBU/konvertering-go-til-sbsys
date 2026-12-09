@@ -171,14 +171,21 @@ def test_workitem_udfald():
     assert handling == KOMPLET and tekst.startswith("DRY-RUN")
 
 
-def test_ufaerdige_sager_filtrerer_paa_boelge_uden_parametre_i_underforespoergslen():
-    """hent_i_sider sætter sin egen parameter FØRST; et ? i underforespørgslen
-    ville få bølgen og sidenøglen byttet om."""
-    from konvertering.sagskoersel import UFAERDIGE_SAGER, ufaerdige_sager
+def test_koeen_fyldes_med_alle_boelgens_sager():
+    """09-12-2026: behandlingen, ikke køen, afgør hvad der er færdigt."""
+    from konvertering.sagskoersel import boelgens_sager
 
-    assert "?" not in UFAERDIGE_SAGER
     kald = {}
     db = SimpleNamespace(hent_i_sider=lambda kilde, *f, parametre=(), **_: kald.update(
         kilde=kilde, filtre=f, parametre=parametre))
-    ufaerdige_sager(db, "ppr")
-    assert kald["filtre"] == (" AND boelge = ?",) and kald["parametre"] == ("ppr",)
+    boelgens_sager(db, "ppr")
+    assert kald == {"kilde": "stg.sag", "filtre": (" AND boelge = ?",), "parametre": ("ppr",)}
+
+
+def test_en_allerede_konverteret_sag_bliver_complete_uden_at_sende_noget():
+    from konvertering.sagskoersel import KOMPLET, workitem_udfald
+
+    s, ld = _koersel(Resultat(behandlet=1, sprunget_over=1))   # sagen: allerede indlæst
+    res = s.koer("PPR-1")
+    assert workitem_udfald(res)[0] == KOMPLET
+    assert all(r.indlaest == 0 for r in res.trin.values())
