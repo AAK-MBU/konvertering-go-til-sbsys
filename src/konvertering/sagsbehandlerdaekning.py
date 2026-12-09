@@ -74,6 +74,36 @@ class Fund:
     az: str = ""
     aabne: int = 0        # heraf på åbne sager
     lukkede: int = 0      # heraf på lukkede sager
+    lis: str = ""         # aktiv | inaktiv | ikke i brugerlisten ("" = ikke tjekket)
+
+
+AKTIV = "aktiv"
+INAKTIV = "inaktiv"
+IKKE_I_LISTEN = "ikke i brugerlisten"
+
+
+def marker_aktive(fund: list[Fund], personer: dict[str, Any]) -> None:
+    """Sæt ``lis`` på fund med en AZ-ident ud fra LIS' brugerhistorik
+    (``sagsbehandlere.laes_brugerliste``: AZ -> Person med ``aktiv``)."""
+    for f in fund:
+        if f.az:
+            p = personer.get(f.az.casefold())
+            f.lis = IKKE_I_LISTEN if p is None else (AKTIV if p.aktiv else INAKTIV)
+
+
+def aktive_opsummering(fund: list[Fund]) -> dict[str, dict[str, tuple[int, int, int]]]:
+    """kilde -> lis-status -> (personer, i alt, heraf åbne) for AZ_UKENDT."""
+    ud: dict[str, dict[str, tuple[int, int, int]]] = {}
+    for kilde in (SAG, INDSATS):
+        c: dict[str, list] = {k: [set(), 0, 0] for k in (AKTIV, INAKTIV, IKKE_I_LISTEN)}
+        for f in fund:
+            if f.kilde == kilde and f.kategori == AZ_UKENDT and f.lis in c:
+                t = c[f.lis]
+                t[0].add(f.az)
+                t[1] += f.antal
+                t[2] += f.aabne
+        ud[kilde] = {k: (len(v[0]), v[1], v[2]) for k, v in c.items()}
+    return ud
 
 
 def klassificer_sag(go: str, noegletabel: dict[str, str], findes: Any) -> tuple[str, str]:
@@ -226,11 +256,12 @@ def skriv(fund: list[Fund], sti: Path) -> Path:
     for go in sorted({f.go_vaerdi for f in fund if f.kategori == UKENDT}, key=str.casefold):
         ark.append([go])
     ikke = bog.create_sheet("ikke_koblet")
-    ikke.append(["kilde", "kategori", "go_vaerdi", "az", "antal", "paa_aabne_sager",
-                 "paa_lukkede_sager"])
+    ikke.append(["kilde", "kategori", "go_vaerdi", "az", "lis_brugerliste", "antal",
+                 "paa_aabne_sager", "paa_lukkede_sager"])
     for f in sorted((f for f in fund if f.kategori not in KOBLET),
                     key=lambda f: (f.kilde, f.kategori, -f.aabne, -f.antal, f.go_vaerdi)):
-        ikke.append([f.kilde, f.kategori, f.go_vaerdi, f.az, f.antal, f.aabne, f.lukkede])
+        ikke.append([f.kilde, f.kategori, f.go_vaerdi, f.az, f.lis, f.antal, f.aabne,
+                     f.lukkede])
     sti.parent.mkdir(parents=True, exist_ok=True)
     bog.save(sti)
     return sti

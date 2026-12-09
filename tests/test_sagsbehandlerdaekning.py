@@ -110,3 +110,18 @@ def test_saml_fordeler_paa_status():
          {"vaerdi": "B", "status": None, "antal": 1}]
     c = sd._saml(r, lambda x: x["vaerdi"])
     assert c["A"][sd.AABEN] == 2 and c["A"][sd.LUKKET] == 5 and c["B"][sd.ANDET] == 1
+
+
+def test_aktive_markeres_efter_brugerlisten():
+    from types import SimpleNamespace
+    fund = [sd.Fund(sd.SAG, "A", 10, sd.AZ_UKENDT, "az11111", 7, 3),
+            sd.Fund(sd.SAG, "A2", 2, sd.AZ_UKENDT, "az11111", 2, 0),
+            sd.Fund(sd.SAG, "B", 5, sd.AZ_UKENDT, "az22222", 0, 5),
+            sd.Fund(sd.SAG, "C", 1, sd.AZ_UKENDT, "az33333", 1, 0),
+            sd.Fund(sd.SAG, "D", 4, sd.UKENDT)]
+    sd.marker_aktive(fund, {"az11111": SimpleNamespace(aktiv=True),
+                            "az22222": SimpleNamespace(aktiv=False)})
+    assert [f.lis for f in fund] == [sd.AKTIV, sd.AKTIV, sd.INAKTIV, sd.IKKE_I_LISTEN, ""]
+    o = sd.aktive_opsummering(fund)[sd.SAG]
+    assert o[sd.AKTIV] == (1, 12, 9), "én person, to stavemåder"
+    assert o[sd.INAKTIV] == (1, 5, 0) and o[sd.IKKE_I_LISTEN] == (1, 1, 1)

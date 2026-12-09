@@ -601,6 +601,9 @@ def _parser() -> argparse.ArgumentParser:
                      help="Kan alle GO's sagsbehandlere (sager og indsatser) kobles? Kun antal "
                           "i terminalen; de ikke-koblede skrives i EXCELFIL, som skal ligge "
                           "UDEN FOR repoet (navne)")
+    kon.add_argument("--brugerliste", type=Path, default=None,
+                     help="Med --sagsbehandlere: LIS' brugerhistorik (IDENT, NAVN, ..., AKTIV). "
+                          "Viser om de personer der ikke findes i SBSYS, er aktive")
     kon.add_argument("--ud", type=Path, default=Path("rapporter/kontrol-prod.csv"))
     return p
 
@@ -2031,7 +2034,8 @@ def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
     kontekst = byg_kontekst(settings)
     if getattr(args, "sagsbehandlere", None):
         try:
-            return _kontroller_sagsbehandlere(kontekst, args.sagsbehandlere.resolve())
+            return _kontroller_sagsbehandlere(kontekst, args.sagsbehandlere.resolve(),
+                                              getattr(args, "brugerliste", None))
         finally:
             kontekst.klient.luk()
     if args.daekning:
@@ -2060,11 +2064,21 @@ def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
     return 1 if problemer else 0
 
 
-def _kontroller_sagsbehandlere(kontekst, sti: Path) -> int:  # noqa: ANN001
+def _kontroller_sagsbehandlere(kontekst, sti: Path,  # noqa: ANN001
+                               brugerliste: Path | None = None) -> int:
     """Kun ANTAL i terminalen — navnene står kun i filen uden for repoet."""
     from . import sagsbehandlerdaekning as sd
 
+    personer = None
+    if brugerliste is not None:
+        from . import sagsbehandlere as sb
+        if not brugerliste.exists():
+            print(f"Findes ikke: {brugerliste}", file=sys.stderr)
+            return 2
+        personer = sb.laes_brugerliste(brugerliste)
     fund = sd.koer(kontekst)
+    if personer is not None:
+        sd.marker_aktive(fund, personer)
     sd.skriv(fund, sti)
     tekster = {
         sd.AZ_I_VAERDIEN: "koblet: AZ i GO-værdien",
@@ -2080,6 +2094,12 @@ def _kontroller_sagsbehandlere(kontekst, sti: Path) -> int:  # noqa: ANN001
             print(f"  {tekster[kat]:32}{vaerdier:>9}{antal:>11}{aabne:>10}{lukkede:>12}{note}")
     print("(åbne = Active/Åben i GO, lukkede = Closed/Lukket; indsatser efter deres sags status. "
           "Resten er fx Draft.)")
+    if personer is not None:
+        print("\n'AZ kendt, men ikke i SBSYS' efter LIS' brugerliste:")
+        print(f"  {'':34}{'personer':>9}{'i alt':>9}{'på åbne':>10}")
+        for kilde, enhed in ((sd.SAG, "sager"), (sd.INDSATS, "indsatser")):
+            for lis, (pers, antal, aabne) in sd.aktive_opsummering(fund)[kilde].items():
+                print(f"  {enhed + ': ' + lis:34}{pers:>9}{antal:>9}{aabne:>10}")
     print(f"\nDe ikke-koblede (navne): {sti}")
     print("Fanen 'Sagsbehandler' kan gives direkte til `konv vaerdier sagsbehandlere`.")
     return 0
