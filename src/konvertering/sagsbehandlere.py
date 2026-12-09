@@ -507,6 +507,7 @@ def skriv(raekker: list[Raekke], personer: dict[str, Person], sti: Path) -> Path
         ark.column_dimensions[openpyxl.utils.get_column_letter(i)].width = b
     ark.freeze_panes = "A2"
     ark.auto_filter.ref = ark.dimensions
+    sti.parent.mkdir(parents=True, exist_ok=True)  # --ud til en ny mappe
     bog.save(sti)
     return sti
 
