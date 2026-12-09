@@ -2087,7 +2087,11 @@ def _kontroller_sagsbehandlere(kontekst, sti: Path,  # noqa: ANN001
         for liste in ("systembruger", "sagsbehandler")}
     person_raekker = sd.personer(fund, personer, paa_lister["systembruger"],
                                  paa_lister["sagsbehandler"])
-    person_sti = sd.skriv_personer(person_raekker, sti.parent / "personer-gennemsyn.xlsx")
+    person_sti = sti.parent / "personer-gennemsyn.xlsx"
+    if person_sti.exists():
+        # Den kan rumme en gennemgang (x i godkendt) — overskrives aldrig.
+        person_sti = person_sti.with_name("personer-gennemsyn-ny.xlsx")
+    sd.skriv_personer(person_raekker, person_sti)
     tekster = {
         sd.AZ_I_VAERDIEN: "koblet: AZ i GO-værdien",
         sd.NOEGLETABEL: "koblet: via nøgletabellen",

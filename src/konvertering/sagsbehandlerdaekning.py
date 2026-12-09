@@ -371,8 +371,10 @@ def skriv_personer(raekker: list[PersonRaekke], sti: Path) -> Path:
             mangler.append(f"ingen bruger i SBSYS ({p.sager_aabne} åbne sager)")
         if p.mangler_i_listen:
             mangler.append(f"ikke i indsatslisten ({p.indsatser_aabne} åbne indsatser)")
+        lister = [n for n, ja in (("systembruger", p.mangler_bruger),
+                                  ("sagsbehandler", p.mangler_i_listen)) if ja]
         ark.append([
-            "sagsbehandler", p.go_vaerdi, p.az, p.navn, p.aktiv, p.slutdato,
+            " + ".join(lister), p.go_vaerdi, p.az, p.navn, p.aktiv, p.slutdato,
             "forslag", "", "; ".join(mangler) + (f"; {p.lis}" if p.lis else ""), "",
             "", "", "",
             "ja" if p.mangler_bruger else "nej", "ja" if p.mangler_i_listen else "nej",

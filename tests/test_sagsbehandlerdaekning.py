@@ -187,3 +187,11 @@ def test_systembrugere_tager_kun_dem_der_mangler_som_bruger(tmp_path):
     assert sy.laes_liste(sti) == []
     _godkend_alle(sti)
     assert sy.laes_liste(sti) == ["Anne Andersen (az11111)", "Bo Berg (az22222)"]
+
+
+def test_liste_kolonnen_viser_den_rigtige_liste(tmp_path):
+    import openpyxl
+    _, sti = _person_fil(tmp_path)
+    ark = openpyxl.load_workbook(sti).active
+    assert [ark.cell(r, 1).value for r in (2, 3)] == ["systembruger + sagsbehandler",
+                                                      "systembruger"]
