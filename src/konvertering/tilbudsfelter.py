@@ -248,9 +248,13 @@ def byg_feltvaerdier(
 
     for kolonne, opslag in sorted(kolonner.items()):
         raa = go_felter.get(kolonne)
-        if raa is None or not str(raa).strip():
+        tom = raa is None or not str(raa).strip()
+        if tom and kolonne != SAGSBEHANDLER_KOLONNE:
             continue                      # tomt i GO: intet at sende
-        raa = str(raa).strip()
+        # Undtagelse (PPR 09-12-2026): en tom sagsbehandler bliver MBU-
+        # systemkontoen, ligesom en der ikke kan findes. Rettes bagefter ud
+        # fra et udtræk af konv.afvist (regel sagsbehandler_ukendt).
+        raa = "" if tom else str(raa).strip()
         vis = None if kolonne in PERSONKOLONNER else raa
 
         def advar(besked: str, kolonne: str = kolonne, vis: str | None = vis) -> None:
@@ -271,7 +275,10 @@ def byg_feltvaerdier(
             continue
         felt = kandidater[0]
 
-        vaerdi = _omsaet(katalog, kodelister, kolonne, raa, felt, advar)
+        if tom:
+            vaerdi = _tom_sagsbehandler(katalog, felt, advar)
+        else:
+            vaerdi = _omsaet(katalog, kodelister, kolonne, raa, felt, advar)
         if vaerdi is not None:
             udfald.felt_vaerdier.append({"tilbudFeltId": felt.id, **vaerdi})
     return udfald
@@ -340,6 +347,19 @@ def systemkonto_valg(katalog, muligheder: list[dict[str, Any]]) -> list[dict[str
     navn = (os.environ.get("KONV_SYSTEMKONTO_NAVN") or SYSTEMKONTO_STANDARDNAVN).strip().casefold()
     return [m for m in muligheder
             if str(m.get("vaerdiMulighed") or "").strip().casefold() == navn]
+
+
+def _tom_sagsbehandler(katalog, felt: Felt, advar) -> dict[str, Any] | None:
+    """Tom sagsbehandler i GO -> MBU-systemkontoen (PPR 09-12-2026)."""
+    if felt.liste_id is None or felt.vaerdi_type.casefold() != "predefined":
+        return None
+    system = systemkonto_valg(katalog, katalog.muligheder(int(felt.liste_id)))
+    if len(system) == 1:
+        advar(f"'{felt.navn}': tom i GO - MBU-systemkontoen bruges")
+        return {"tilbudFeltVaerdiListeMulighedId": int(system[0]["id"])}
+    advar(f"'{felt.navn}': tom i GO, og MBU-systemkontoen findes "
+          f"{'ikke' if not system else f'{len(system)} gange'} i listen - feltet udelades")
+    return None
 
 
 def _sagsbehandler(katalog, kodelister, raa: str, felt: Felt, advar) -> dict[str, Any] | None:

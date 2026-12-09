@@ -48,7 +48,12 @@ from typing import Any
 from ..hashing import kort_noegle, maskér
 from ..models import Indsats, Objekttype
 from ..sbsys.errors import PermanentFejl, UdeladtMedVilje, ValideringsFejl
-from ..tilbudsfelter import Advarsel, TilbudsfeltKatalog, byg_feltvaerdier
+from ..tilbudsfelter import (
+    SAGSBEHANDLER_KOLONNE,
+    Advarsel,
+    TilbudsfeltKatalog,
+    byg_feltvaerdier,
+)
 from .base import Loader, boelge_filter
 
 # Tom GO-værdi slås op som denne nøgle. Udslagsgivende forhold er påkrævet
@@ -223,10 +228,13 @@ class IndsatsLoader(Loader[Indsats]):
         # Udeladte tilbudsfelter i rapporten — så PPR kan se hvad der skal
         # udfyldes i hånden, når felterne igen bliver obligatoriske.
         for a in self._advarsler.pop(objekt.kilde_noegle, []):
+            # Sagsbehandleren får samme regel som på sagen, så ét udtræk af
+            # konv.afvist viser alle der skal rettes (PPR 09-12-2026).
+            regel = ("sagsbehandler_ukendt" if a.kolonne == SAGSBEHANDLER_KOLONNE
+                     else "tilbudsfelt_udeladt")
             self._afvis(
-                objekt.kilde_noegle, "tilbudsfelt_udeladt", "advarsel",
-                f"Indsatsen er oprettet (id={indsats_id}), men {a.kolonne} blev "
-                f"ikke overført: {a.besked}",
+                objekt.kilde_noegle, regel, "advarsel",
+                f"Indsatsen er oprettet (id={indsats_id}): {a.kolonne}: {a.besked}",
                 felt=a.kolonne, vaerdi=a.vaerdi,
             )
         return str(indsats_id), None

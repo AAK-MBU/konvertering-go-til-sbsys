@@ -88,6 +88,12 @@ def _byg(type_: str, tilbud: int, go: dict, klient: Klient | None = None, **kode
     return byg_feltvaerdier(katalog, _kodelister(**kodelister), type_, tilbud, go)
 
 
+def _uden_tom_sagsbehandler(advarsler):
+    """Testene bygger indsatser uden sagsbehandler. Siden 09-12-2026 giver det
+    en advarsel (tom -> MBU-systemkontoen); den hører ikke til det de tester."""
+    return [a for a in advarsler if "tom i GO" not in a.besked]
+
+
 # --- formatet testmiljøet godtog (indsats 67) -----------------------------
 
 def test_psykolog_som_indsats_67():
@@ -96,7 +102,7 @@ def test_psykolog_som_indsats_67():
         {"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 613},
         {"tilbudFeltId": 3, "vaerdi": "2024-05-20T00:00:00"},
     ]
-    assert not u.advarsler
+    assert not _uden_tom_sagsbehandler(u.advarsler)
 
 
 def test_go_vaerdi_oversaettes_foer_listeopslaget():
@@ -107,7 +113,7 @@ def test_go_vaerdi_oversaettes_foer_listeopslaget():
 
 def test_tomme_go_felter_sendes_ikke():
     u = _byg("Psykolog", 1, {"Visiteret": "  ", "Sagsbehandler": None})
-    assert u.felt_vaerdier == [] and u.advarsler == []
+    assert u.felt_vaerdier == [] and _uden_tom_sagsbehandler(u.advarsler) == []
 
 
 def test_kolonner_der_ikke_er_mappet_til_typen_ignoreres():
@@ -199,7 +205,8 @@ def test_indsatsens_payload_faar_feltvaerdier_fra_raa_json():
     krop = loader.payload(loader.byg(raekke))
     assert krop["feltVaerdier"] == [{"tilbudFeltId": 3, "vaerdi": "2024-05-20T00:00:00"}]
     # Advarslen gemmes til send(), der skriver den i konv.afvist efter oprettelsen
-    assert [a.kolonne for a in loader._advarsler["K"]] == ["Indstillingsaarsag"]
+    assert [a.kolonne for a in _uden_tom_sagsbehandler(loader._advarsler["K"])] == [
+        "Indstillingsaarsag"]
 
 
 # --- ingen gæt på institutionsnumre --------------------------------------
@@ -250,14 +257,14 @@ def test_ignoreret_vaerdi_giver_tomt_felt_uden_advarsel():
     kodelister._poster[("tilbudsfeltvaerdi", "Indstillingsaarsag|PPR")] = Opslag(None, "ignorer")
     katalog = TilbudsfeltKatalog(Klient(), Endpoints())
     u = byg_feltvaerdier(katalog, kodelister, "Psykolog", 1, {"Indstillingsaarsag": "PPR"})
-    assert u.felt_vaerdier == [] and u.advarsler == []
+    assert u.felt_vaerdier == [] and _uden_tom_sagsbehandler(u.advarsler) == []
 
 
 def test_go_vaerdi_matcher_mapningen_uanset_store_og_smaa_bogstaver():
     """GO har "XXXTilflytter", arket skriver "xxxTilflytter" (set 23-11-2026)."""
     u = _byg("Psykolog", 1, {"Indstillingsaarsag": "XXXTilflytter"})
     assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 613}]
-    assert not u.advarsler
+    assert not _uden_tom_sagsbehandler(u.advarsler)
 
 
 def test_to_mapninger_der_kun_afviger_i_store_og_smaa_bogstaver_gaettes_ikke():
@@ -287,7 +294,7 @@ def test_noegletabellen_vinder_over_en_gammel_kodelisteraekke():
     katalog = TilbudsfeltKatalog(Klient(), Endpoints())
     u = byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Indstillingsaarsag": "16 Gammel"})
     assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 615}]
-    assert not u.advarsler
+    assert not _uden_tom_sagsbehandler(u.advarsler)
 
 
 def test_noegletabellens_navn_der_ikke_er_oprettet_endnu_giver_advarsel():
@@ -415,7 +422,7 @@ def test_vaerdi_fra_en_anden_kolonne_findes_via_listen(monkeypatch):
     katalog = TilbudsfeltKatalog(Klient(), Endpoints())
     u = byg_feltvaerdier(katalog, m, "Psykolog", 1, {"Indstillingsaarsag": "Skolen"})
     assert u.felt_vaerdier == [{"tilbudFeltId": 13, "tilbudFeltVaerdiListeMulighedId": 615}]
-    assert not u.advarsler
+    assert not _uden_tom_sagsbehandler(u.advarsler)
 
 
 def test_listeopslaget_bruges_ikke_for_en_liste_uden_for_noegletabellen(monkeypatch):
@@ -475,3 +482,29 @@ def test_tekst_i_talfeltet_rettes_efter_mapningen():
 def test_uden_rettelse_bliver_tekst_i_talfeltet_stadig_tom():
     u = _byg("ABA", 7, {"Timer": "Dialogmøde"})
     assert u.felt_vaerdier == [] and "tal" in u.advarsler[0].besked
+
+
+
+# --- tom sagsbehandler -> MBU-systemkontoen (PPR 09-12-2026) ------------------
+
+def test_tom_sagsbehandler_paa_indsatsen_faar_systemkontoen():
+    import tests.test_tilbudsfelter as t
+    gammel = t.MULIGHEDER[103]
+    t.MULIGHEDER[103] = gammel + [{"id": 700, "vaerdiMulighed": "MBU Systemkonto", "aktiv": True}]
+    try:
+        u = _byg("Psykolog", 1, {"Sagsbehandler": "  "})
+    finally:
+        t.MULIGHEDER[103] = gammel
+    assert u.felt_vaerdier == [{"tilbudFeltId": 12, "tilbudFeltVaerdiListeMulighedId": 700}]
+    assert "tom i GO - MBU-systemkontoen bruges" in u.advarsler[0].besked
+
+
+def test_tom_sagsbehandler_uden_systemkonto_i_listen_udelades_med_advarsel():
+    u = _byg("Psykolog", 1, {})
+    assert u.felt_vaerdier == []
+    assert "MBU-systemkontoen findes ikke i listen" in u.advarsler[0].besked
+
+
+def test_andre_tomme_felter_giver_stadig_ingen_advarsel():
+    u = _byg("ABA", 7, {"Timer": ""})
+    assert u.felt_vaerdier == [] and u.advarsler == []

@@ -87,17 +87,30 @@ class BrugerOpslag:
         return self._cache[noegle]
 
     def systemkonto(self) -> int:
-        """MBU-systemkontoen: den konto konverteringen selv kører som
-        (svc_rpa_sbsys..., GET /api/bruger/me). Bruges når GO's bruger ikke
-        findes i SBSYS (besluttet 26-11-2026). Slås op, så samme kode virker
-        i test og prod uden et hårdkodet id."""
+        """MBU-systemkontoen: den konto konverteringen selv kører som.
+        Bruges når GO's bruger er tom eller ikke findes i SBSYS (besluttet
+        26-11-2026, bekræftet af PPR 09-12-2026 for både tomme og ukendte).
+
+        Slås op på login-navnet (SBSYS_USERNAME), som alle andre brugere —
+        GET /api/bruger/me svarede HTTP 500 i prod (07-12-2026). /me bruges
+        kun hvis login-navnet ikke giver præcis én bruger.
+        """
         if self._systemkonto is None:
-            op = self.k.endpoints.operation("hent_mig")
-            svar = self.k.klient.kald(op.metode, op.sti, operation="hent_mig",
-                                      forventede_status=op.forventede_status)
-            krop = svar.krop if isinstance(svar.krop, dict) else {}
-            bruger_id = next((krop[n] for n in ("Id", "id") if krop.get(n) is not None), None)
+            sbsys = getattr(getattr(self.k, "settings", None), "sbsys", None)
+            login = (getattr(sbsys, "brugernavn", None) or "").strip()
+            bruger_id = self.bruger_id(login) if login else None
             if bruger_id is None:
-                raise RuntimeError("GET /api/bruger/me gav intet bruger-id")
+                bruger_id = self._mig()
             self._systemkonto = int(bruger_id)
         return self._systemkonto
+
+    def _mig(self) -> int:
+        op = self.k.endpoints.operation("hent_mig")
+        svar = self.k.klient.kald(op.metode, op.sti, operation="hent_mig",
+                                  forventede_status=op.forventede_status)
+        krop = svar.krop if isinstance(svar.krop, dict) else {}
+        bruger_id = next((krop[n] for n in ("Id", "id") if krop.get(n) is not None), None)
+        if bruger_id is None:
+            raise RuntimeError("Konverteringens egen bruger blev hverken fundet på "
+                               "SBSYS_USERNAME eller via GET /api/bruger/me")
+        return int(bruger_id)

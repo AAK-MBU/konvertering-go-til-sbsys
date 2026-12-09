@@ -497,6 +497,28 @@ def noegle_raekker(gennemsyn: list[dict[str, str]]) -> tuple[list[dict[str, str]
     return ud, udeladt
 
 
+def systemkonto_raekke(login: str, navn: str) -> dict[str, str]:
+    """Den faste række for MBU-systemkontoen i sagsbehandler-listen (09-12-2026).
+
+    En tom eller ukendt sagsbehandler på en indsats bliver MBU-systemkontoen
+    (PPR 09-12-2026). Feltet er LIS' værdiliste, så kontoen skal stå i
+    tabellen, for at LIS opretter den. Den har ingen AZ-ident og ville
+    ellers aldrig komme med fra et gennemsyn. Konverteringen finder den i
+    SBSYS' liste på navnet (KONV_SYSTEMKONTO_NAVN, standard "MBU Systemkonto").
+    """
+    return {
+        "liste": LISTE,
+        "go_feltnavn": GO_FELTNAVN,
+        "go_feltvaerdi": navn,
+        "vaerdiliste_external_key": VAERDILISTE_NOEGLE,
+        "vaerdimulighed_external_key": login.strip().casefold(),
+        "vaerdimulighed_navn": navn,
+        "noegletype": "systemkonto",
+        "status": "klar",
+        "kommentar": "Konverteringens egen bruger - fallback for tomme og ukendte sagsbehandlere",
+    }
+
+
 def endelig_vaerdi(r: dict[str, str]) -> str:
     """Det GO-værdien ender som: en AZ-ident, ellers UKENDT_BRUGER."""
     return endelig_az(r) or UKENDT_BRUGER

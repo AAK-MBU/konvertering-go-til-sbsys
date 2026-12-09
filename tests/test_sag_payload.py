@@ -912,3 +912,23 @@ def test_sagsnummeret_uden_sidste_del_daekker_alle_sagerne():
     assert sag_udeladt(m, "PPR-2022-002164")
     assert not sag_udeladt(m, "PPR-2022-0021640-001"), "kun præcis det nummer"
     assert not sag_udeladt(m, "PPR-2022-002165-001") and not sag_udeladt(m, "")
+
+
+def test_systemkontoen_findes_paa_login_navnet_uden_me():
+    """09-12-2026: /api/bruger/me svarer 500 i prod. Vores egen bruger slås op
+    på SBSYS_USERNAME som alle andre; /me rammes ikke."""
+    from konvertering.loaders.brugere import BrugerOpslag
+
+    klient = BrugerKlient([{"Id": 77, "LogonId": "AAK\\svc_rpa_sbsys"}])
+    k = SimpleNamespace(endpoints=Endpoints(), klient=klient,
+                        settings=SimpleNamespace(sbsys=SimpleNamespace(brugernavn="svc_rpa_sbsys")))
+    assert BrugerOpslag(k).systemkonto() == 77
+    assert klient.soegninger == [{"LogonId": "svc_rpa_sbsys"}]
+
+
+def test_systemkontoen_falder_tilbage_paa_me():
+    from konvertering.loaders.brugere import BrugerOpslag
+
+    k = SimpleNamespace(endpoints=Endpoints(), klient=BrugerKlient([]),
+                        settings=SimpleNamespace(sbsys=SimpleNamespace(brugernavn="ukendt")))
+    assert BrugerOpslag(k).systemkonto() == 542

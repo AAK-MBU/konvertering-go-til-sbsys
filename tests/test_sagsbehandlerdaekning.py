@@ -91,11 +91,12 @@ def test_sagsbehandlere_gem_samler_flere_runder(tmp_path, monkeypatch):
     gemt = {}
     monkeypatch.setattr(vm, "gem_i_db", lambda db, r, kilde, lister: gemt.update(r=r) or len(r))
     monkeypatch.setattr(cli, "Database", lambda *_: SimpleNamespace(luk=lambda: None))
-    monkeypatch.setattr(cli.Settings, "fra_environment", lambda: SimpleNamespace(db=None))
+    monkeypatch.setattr(cli.Settings, "fra_environment", lambda: SimpleNamespace(
+        db=None, sbsys=SimpleNamespace(brugernavn="svc_rpa_test")))
 
     assert cli._vaerdier_sagsbehandlere_gem(SimpleNamespace(fil=[gammel, ny])) == 0
     assert {r["go_feltvaerdi"]: r["vaerdimulighed_external_key"] for r in gemt["r"]} == {
-        "A": "az11111", "B": "az33333", "C": "az44444"}
+        "A": "az11111", "B": "az33333", "C": "az44444", "MBU Systemkonto": "svc_rpa_test"}
 
 
 def test_status_gruppe_foelger_sagsstatus_mappingen():

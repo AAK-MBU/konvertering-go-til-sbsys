@@ -1038,10 +1038,21 @@ def _vaerdier_sagsbehandlere_gem(args: argparse.Namespace) -> int:
             pr_stavemaade[r["go_feltvaerdi"]] = r
         print(f"  {sti.name}: {len(raekker)} afklarede stavemåder")
     raekker = list(pr_stavemaade.values())
+    # MBU-systemkontoen står altid på listen, så LIS opretter den (09-12-2026).
+    settings = Settings.fra_environment()
+    login = (settings.sbsys.brugernavn or "").strip()
+    if login:
+        from .tilbudsfelter import SYSTEMKONTO_STANDARDNAVN
+        navn = (os.environ.get("KONV_SYSTEMKONTO_NAVN") or SYSTEMKONTO_STANDARDNAVN).strip()
+        raekker = [r for r in raekker if r["go_feltvaerdi"] != navn]
+        raekker.append(sb.systemkonto_raekke(login, navn))
+        print(f"  + MBU-systemkontoen som '{navn}'")
+    else:
+        print("OBS: SBSYS_USERNAME er ikke sat - MBU-systemkontoen kommer ikke på listen.")
     if len(filer) == 1:
         print("OBS: kun én fil. Står tidligere runders stavemåder ikke i den, slettes de "
               "fra tabellen. Angiv alle gennemgåede filer, hvis det ikke er meningen.")
-    db = Database(Settings.fra_environment().db)
+    db = Database(settings.db)
     try:
         antal = vm.gem_i_db(db, raekker, ", ".join(f.name for f in filer)[:400],
                             lister=[sb.LISTE])

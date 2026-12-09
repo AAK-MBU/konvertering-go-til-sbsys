@@ -128,10 +128,12 @@ class Kontrol:
                 self.tilfoej("vaert", navn, "svar", "", FEJL, maskér(str(e))[:300])
 
         try:
-            mig = self.hent("hent_mig")
+            # Samme opslag som konverteringen: SBSYS_USERNAME, /me kun som reserve
+            # (/me svarede HTTP 500 i prod, 07-12-2026).
+            from .loaders.brugere import BrugerOpslag
             self.tilfoej("vaert", "webapi + systemkonto", "bruger-id",
-                         _id(mig) if isinstance(mig, dict) else "", OK if _id(mig or {}) else
-                         AFVIGER, "MBU-systemkontoen (fallback-behandler)")
+                         str(BrugerOpslag(self.k).systemkonto()), OK,
+                         "MBU-systemkontoen (fallback-behandler), fundet på SBSYS_USERNAME")
         except Exception as e:  # noqa: BLE001
             self.tilfoej("vaert", "webapi + systemkonto", "bruger-id", "", FEJL,
                          maskér(str(e))[:300])
