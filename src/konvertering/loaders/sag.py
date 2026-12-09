@@ -79,6 +79,23 @@ def _samme_tekst(a: Any, b: str) -> bool:
     return norm(a) == norm(b)
 
 
+# GO-sager der bevidst ikke konverteres. En række er enten et helt GOSagsID
+# ("PPR-2022-002164-004") eller sagsnummeret uden den sidste del
+# ("PPR-2022-002164"), som så dækker alle sager med det nummer (09-12-2026:
+# 20 testsager med samme nummer).
+UDELADTE_SAGER_LISTE = "udelad_sag"
+
+
+def sag_udeladt(kodelister: Any, go_sags_id: str) -> bool:
+    go = go_sags_id.strip()
+    if not go:
+        return False
+    if kodelister.er_udeladt(UDELADTE_SAGER_LISTE, go):
+        return True
+    grund, _, sidste = go.rpartition("-")
+    return bool(grund) and sidste.isdigit() and kodelister.er_udeladt(UDELADTE_SAGER_LISTE, grund)
+
+
 def organisering(raekke: dict[str, Any]) -> str:
     return (raekke.get("organisering_go") or "").strip().upper()
 
@@ -133,6 +150,12 @@ class SagLoader(Loader[Sag]):
         )
 
     def byg(self, raekke: dict[str, Any]) -> Sag:
+        # Enkelte GO-sager konverteres bevidst ikke (fx testsager oprettet i
+        # GO's drift, 09-12-2026): mapping/udelad_sag.csv, handling = ignorer.
+        # Sagen oprettes ikke, og dokumenter og indsatser følger med, da deres
+        # arbejdslister kræver at sagen er indlæst.
+        if sag_udeladt(self.k.kodelister, str(raekke.get("kilde_noegle") or "")):
+            raise UdeladtMedVilje("sagen står i mapping/udelad_sag.csv")
         if organisering(raekke) == ELM:
             return self._byg_elm(raekke)
         m = self.k.kodelister

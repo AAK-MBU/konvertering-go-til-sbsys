@@ -887,3 +887,28 @@ def test_skabelon_med_ignorer_springer_sagen_over():
     with pytest.raises(UdeladtMedVilje):
         loader.byg({"kilde_noegle": "PPR-1", "organisering_go": "PPR",
                     "sagstype_go": "Basisteam fortroligt", "titel": "t"})
+
+
+def test_sag_paa_udeladelseslisten_konverteres_ikke():
+    """09-12-2026: en testsag i GO's drift skal ikke med (mapping/udelad_sag.csv)."""
+    from types import SimpleNamespace
+
+    from konvertering.loaders.sag import SagLoader
+    from konvertering.mapping import Kodelister, Opslag
+    from konvertering.sbsys.errors import UdeladtMedVilje
+
+    m = Kodelister({("udelad_sag", "PPR-2024-000001-001"): Opslag(None, "ignorer")})
+    loader = SagLoader(SimpleNamespace(endpoints=Endpoints(), kodelister=m))
+    with pytest.raises(UdeladtMedVilje):
+        loader.byg({"kilde_noegle": "PPR-2024-000001-001", "organisering_go": "PPR"})
+
+
+def test_sagsnummeret_uden_sidste_del_daekker_alle_sagerne():
+    from konvertering.loaders.sag import sag_udeladt
+    from konvertering.mapping import Kodelister, Opslag
+
+    m = Kodelister({("udelad_sag", "PPR-2022-002164"): Opslag(None, "ignorer")})
+    assert sag_udeladt(m, "PPR-2022-002164-001") and sag_udeladt(m, "PPR-2022-002164-020")
+    assert sag_udeladt(m, "PPR-2022-002164")
+    assert not sag_udeladt(m, "PPR-2022-0021640-001"), "kun præcis det nummer"
+    assert not sag_udeladt(m, "PPR-2022-002165-001") and not sag_udeladt(m, "")
