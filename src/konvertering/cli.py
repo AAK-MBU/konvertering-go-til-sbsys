@@ -456,6 +456,15 @@ def _parser() -> argparse.ArgumentParser:
     opryd.add_argument("--objekt-type", choices=sorted(LOADERS), default=None)
     opryd.add_argument("--ud", type=Path, default=Path("rapporter/oprettede.csv"))
 
+    ovs = under.add_parser(
+        "oversigt",
+        help="Excel-oversigt over konverterede sager til sagsbehandlerne (ingen persondata)")
+    ovs.add_argument("--boelge", default=None, help="Kun denne bølge, fx ppr")
+    ovs.add_argument("--siden", default=None, metavar="ÅÅÅÅ-MM-DD",
+                     help="Kun sager konverteret fra og med denne dato")
+    ovs.add_argument("--ud", type=Path, default=None,
+                     help="Filen. Standard: rapporter/oversigt-<dato-tid>.xlsx (en ny hver gang)")
+
     gen = under.add_parser(
         "genskab",
         help="Genskab en linje i id_map mellem en kilde-nøgle og et SBSYS-id")
@@ -797,6 +806,9 @@ def _udfoer(args, settings: Settings) -> int:
 
     if args.kommando == "oprettede":
         return _oprettede(settings, args)
+
+    if args.kommando == "oversigt":
+        return _oversigt(settings, args)
 
     if args.kommando == "genskab":
         # Når forbindelsen mellem GO-nøgle og SBSYS-objekt er gået tabt —
@@ -1252,6 +1264,31 @@ def _db_nulstil(db: Database, args) -> int:
         log.warning("Kodelisterne er også ryddet. Kør `konv mapping load` igen.")
     else:
         log.info("Konverteringsdatabasen er nulstillet. Bølger og kodelister er bevaret.")
+    return 0
+
+
+def _oversigt(settings: Settings, args) -> int:
+    """Én række pr. konverteret sag — til at sende til sagsbehandlerne."""
+    from datetime import date, datetime
+
+    from . import oversigt
+
+    siden = None
+    if args.siden:
+        try:
+            siden = date.fromisoformat(args.siden)
+        except ValueError:
+            log.error("--siden skal være en dato som 2026-12-09, ikke '%s'", args.siden)
+            return 2
+    db = Database(settings.db)
+    try:
+        raekker = oversigt.hent(db, args.boelge, siden)
+    finally:
+        db.luk()
+    ud = args.ud or Path(f"rapporter/oversigt-{datetime.now():%Y%m%d-%H%M}.xlsx")
+    oversigt.skriv(raekker, ud)
+    med = sum(1 for r in raekker if r["Bemærkninger"])
+    print(f"{len(raekker)} konverterede sager ({med} med bemærkninger) -> {ud.resolve()}")
     return 0
 
 

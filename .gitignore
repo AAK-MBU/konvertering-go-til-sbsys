@@ -3,6 +3,7 @@
 __pycache__/
 *.pyc
 rapporter/*.csv
+rapporter/*.xlsx
 sbsys/endpoints.toml
 .pytest_cache/
 .ruff_cache/
