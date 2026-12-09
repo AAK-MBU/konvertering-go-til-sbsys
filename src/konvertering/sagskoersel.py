@@ -58,6 +58,19 @@ class SagsResultat:
     udeladt: bool = False          # sagen er bevidst ikke med (ignorer)
     ikke_fundet: bool = False      # ingen række i stg.sag
     skjulte_dokumenter: int = 0
+    sbsys_id: str | None = None    # sagens id i SBSYS, når den er indlæst
+
+    @property
+    def allerede_konverteret(self) -> bool:
+        """Sagen og alt dens indhold var konverteret FØR denne kørsel: intet
+        manglede, og intet blev sendt (09-12-2026)."""
+        if self.sag_status != "loaded" or self.skjulte_dokumenter:
+            return False
+        sag = self.trin.get("sag")
+        if sag is None or sag.indlaest:
+            return False
+        return all(r.behandlet - r.udeladt == 0 and not r.indlaest
+                   for t, r in self.trin.items() if t != "sag")
 
     @property
     def faerdig(self) -> bool:
@@ -90,6 +103,10 @@ class SagsResultat:
         if self.skjulte_dokumenter:
             dele.append(f"{self.skjulte_dokumenter} dokument(er) uden brugbar fil")
         return "; ".join(dele)
+
+    def allerede_tekst(self) -> str:
+        return ("ALLEREDE KONVERTERET - intet sendt"
+                + (f" (SBSYS-sag {self.sbsys_id})" if self.sbsys_id else ""))
 
     def opsummering(self) -> str:
         """Kort status til workitemet: "sag ok, dokument 38/40, indsats 5/5"."""
@@ -140,6 +157,7 @@ class SagsKoersel:
 
         post = self.k.idmap.hent(Objekttype.SAG, sag_noegle)
         res.sag_status = post.status if post else None
+        res.sbsys_id = getattr(post, "sbsys_id", None) if post else None
         if res.sag_status != "loaded":
             if res.dry_run:
                 log.info("sag %s: DRY-RUN — dokumenter og indsatser kan først vises, når "
@@ -153,8 +171,11 @@ class SagsKoersel:
         raekke = self.k.db.hent_en(_SKJULTE_DOKUMENTER, sag_noegle)
         res.skjulte_dokumenter = int((raekke or {}).get("antal") or 0)
 
-        log.info("sag %s: %s%s", ref, res.opsummering(),
-                 " — FÆRDIG" if res.faerdig else f" — IKKE færdig: {res.grund()}")
+        if res.allerede_konverteret:
+            log.info("sag %s: %s", ref, res.allerede_tekst())
+        else:
+            log.info("sag %s: %s%s", ref, res.opsummering(),
+                     " — FÆRDIG" if res.faerdig else f" — IKKE færdig: {res.grund()}")
         return res
 
 
@@ -184,6 +205,8 @@ def workitem_reference(boelge: str | None, sag_noegle: str) -> str:
 
 def workitem_udfald(res: SagsResultat) -> tuple[str, str]:
     """(complete | pending_user, tekst) til workitemet."""
+    if res.allerede_konverteret:
+        return KOMPLET, res.allerede_tekst()
     if res.dry_run:
         return KOMPLET, f"DRY-RUN, intet sendt: {res.opsummering()}"
     if res.faerdig:

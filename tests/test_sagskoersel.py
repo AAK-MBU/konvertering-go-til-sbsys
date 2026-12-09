@@ -189,3 +189,31 @@ def test_en_allerede_konverteret_sag_bliver_complete_uden_at_sende_noget():
     res = s.koer("PPR-1")
     assert workitem_udfald(res)[0] == KOMPLET
     assert all(r.indlaest == 0 for r in res.trin.values())
+
+
+def test_allerede_konverteret_siges_eksplicit_live_og_dry_run():
+    """09-12-2026: en genkørsel af en færdig sag skal sige det i klar tekst."""
+    from konvertering.sagskoersel import KOMPLET, workitem_udfald
+
+    for dry in (False, True):
+        s, _ = _koersel(Resultat(behandlet=1, sprunget_over=1), dry_run=dry)
+        res = s.koer("PPR-1")
+        assert res.allerede_konverteret
+        handling, tekst = workitem_udfald(res)
+        assert handling == KOMPLET and tekst.startswith("ALLEREDE KONVERTERET - intet sendt")
+
+
+def test_ikke_allerede_konverteret_naar_noget_blev_sendt_eller_manglede():
+    # Ny sag oprettet nu
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1), Resultat(behandlet=1, indlaest=1))
+    assert not s.koer("PPR-1").allerede_konverteret
+    # Sagen fandtes, men et dokument manglede og blev sendt nu
+    s, _ = _koersel(Resultat(behandlet=1, sprunget_over=1), Resultat(behandlet=1, indlaest=1))
+    assert not s.koer("PPR-1").allerede_konverteret
+    # Sagen fandtes, men et dokument blev afvist
+    s, _ = _koersel(Resultat(behandlet=1, sprunget_over=1), Resultat(behandlet=1, afvist=1))
+    assert not s.koer("PPR-1").allerede_konverteret
+    # Kun bevidst udeladte indsatser i arbejdslisten tæller ikke imod
+    s, _ = _koersel(Resultat(behandlet=1, sprunget_over=1), None,
+                    Resultat(behandlet=1, sprunget_over=1, udeladt=1))
+    assert s.koer("PPR-1").allerede_konverteret
