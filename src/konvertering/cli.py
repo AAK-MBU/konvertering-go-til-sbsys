@@ -594,6 +594,10 @@ def _parser() -> argparse.ArgumentParser:
                      help="Kan ALLE GO's værdier i indsatsernes felter omsættes? Hver "
                           "forskellig værdi fra GOStaging omsættes som konverteringen gør "
                           "(skriver rapporter/daekning-prod.csv)")
+    kon.add_argument("--sagsbehandlere", type=Path, default=None, metavar="EXCELFIL",
+                     help="Kan alle GO's sagsbehandlere (sager og indsatser) kobles? Kun antal "
+                          "i terminalen; de ikke-koblede skrives i EXCELFIL, som skal ligge "
+                          "UDEN FOR repoet (navne)")
     kon.add_argument("--ud", type=Path, default=Path("rapporter/kontrol-prod.csv"))
     return p
 
@@ -1997,7 +2001,19 @@ def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
     """Alle id'er og navne mod SBSYS. Kun læsning — se kontroller.py."""
     from . import kontroller as ko
 
+    if getattr(args, "sagsbehandlere", None):
+        sti = args.sagsbehandlere.resolve()
+        repo = SQL_MAPPE.parent.resolve()
+        if repo in sti.parents:
+            print(f"Filen indeholder navne og må ikke ligge i repoet ({repo}). "
+                  f"Angiv en sti udenfor, fx i OneDrive.", file=sys.stderr)
+            return 2
     kontekst = byg_kontekst(settings)
+    if getattr(args, "sagsbehandlere", None):
+        try:
+            return _kontroller_sagsbehandlere(kontekst, args.sagsbehandlere.resolve())
+        finally:
+            kontekst.klient.luk()
     if args.daekning:
         try:
             return _kontroller_daekning(kontekst)
@@ -2022,6 +2038,29 @@ def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
     if not args.brugere:
         print("Brugerne er ikke tjekket. Tilføj --brugere (tager et par minutter).")
     return 1 if problemer else 0
+
+
+def _kontroller_sagsbehandlere(kontekst, sti: Path) -> int:  # noqa: ANN001
+    """Kun ANTAL i terminalen — navnene står kun i filen uden for repoet."""
+    from . import sagsbehandlerdaekning as sd
+
+    fund = sd.koer(kontekst)
+    sd.skriv(fund, sti)
+    tekster = {
+        sd.AZ_I_VAERDIEN: "koblet: AZ i GO-værdien",
+        sd.NOEGLETABEL: "koblet: via nøgletabellen",
+        sd.AZ_UKENDT: "AZ kendt, men ikke i SBSYS",
+        sd.UKENDT: "ukendt stavemåde",
+    }
+    for kilde, enhed, reserve in ((sd.SAG, "sager", "MBU-systemkontoen"),
+                                  (sd.INDSATS, "indsatser", "tomt felt")):
+        print(f"\n{kilde.upper():34}{'værdier':>9}{enhed:>11}")
+        for kat, (vaerdier, antal) in sd.opsummering(fund)[kilde].items():
+            note = f"  -> {reserve}" if kat not in sd.KOBLET else ""
+            print(f"  {tekster[kat]:32}{vaerdier:>9}{antal:>11}{note}")
+    print(f"\nDe ikke-koblede (navne): {sti}")
+    print("Fanen 'Sagsbehandler' kan gives direkte til `konv vaerdier sagsbehandlere`.")
+    return 0
 
 
 def _kontroller_daekning(kontekst) -> int:  # noqa: ANN001
