@@ -562,8 +562,10 @@ def gem_i_db(db: Any, muligheder: list[dict[str, str]], kilde: str,
         markoer.execute("DELETE FROM map.vaerdilistemulighed WHERE liste IN ("
                         + ", ".join("?" * len(lister)) + ")", *lister)
         for m in muligheder:
+            # En række kan selv sige hvor den kommer fra (09-12-2026: systembrugere
+            # pr. fil, så nye rækker kan findes med SQL). Ellers kørslens kilde.
             markoer.execute(sql, *[m[k] or None if k == "kommentar" else m[k]
-                                   for k in MULIGHED_KOLONNER], kilde)
+                                   for k in MULIGHED_KOLONNER], m.get("kilde") or kilde)
     return len(muligheder)
 
 

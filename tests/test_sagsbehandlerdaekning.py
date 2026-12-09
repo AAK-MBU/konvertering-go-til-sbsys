@@ -215,3 +215,13 @@ def test_nye_systembrugere_findes_mod_tabellen_foer(tmp_path):
     ark = openpyxl.load_workbook(sy.skriv_tabelraekker(nye, tmp_path / "n.xlsx")).active
     assert [c.value for c in ark[1]] == ["vaerdilistemulighed_id", "liste",
                                          "vaerdimulighed_external_key"]
+
+
+def test_systembruger_raekker_har_deres_egen_kilde():
+    from konvertering import systembrugere as sy
+    b = [sy.Systembruger("A (az11111)", filer=["personer-gennemsyn.xlsx"], az="az11111",
+                         navn="A", status=sy.KLAR),
+         sy.Systembruger("B (az22222)", filer=["bor.xlsx", "emn.xlsx"], az="az22222",
+                         navn="B", status=sy.KLAR)]
+    assert [r["kilde"] for r in sy.noegle_raekker(b)] == ["personer-gennemsyn.xlsx",
+                                                          "bor.xlsx, emn.xlsx"]

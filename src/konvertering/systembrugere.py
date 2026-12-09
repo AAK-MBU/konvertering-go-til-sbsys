@@ -139,6 +139,8 @@ def noegle_raekker(brugere: list[Systembruger]) -> list[dict[str, str]]:
         "noegletype": "az",
         "status": s.status,
         "kommentar": s.kommentar,
+        # Filen/filerne rækken kom fra — ikke alle kørslens filer (09-12-2026).
+        "kilde": ", ".join(s.filer)[:400],
     } for s in brugere if s.status == KLAR]
 
 
