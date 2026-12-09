@@ -5,9 +5,16 @@ description = "Konvertering af sager, dokumenter, parter og notater fra GetOrgan
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.28.1",
+    "openpyxl>=3.1.5",
     "pydantic>=2.14.2",
     "pyodbc>=5.3.0",
     "python-dotenv>=1.0",
+    "truststore>=0.10.5",
+    # Automation Server-workeren kører `uv sync` UDEN extras (worker/runners/
+    # python.py i odense-rpa/automation-server, set 09-12-2026). Klienten skal
+    # derfor stå her og ikke kun under [automation]. Markøren holder `uv sync`
+    # i gang på Python 3.11/3.12, hvor klienten ikke kan installeres.
+    "automation-server-client @ git+https://github.com/odense-rpa/automation-server-client.git ; python_version >= '3.13'",
 ]
 
 [project.optional-dependencies]

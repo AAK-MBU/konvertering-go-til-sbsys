@@ -1,28 +1,28 @@
 """Automation Server-indgang.
 
-Mønsteret er det samme som i odense-rpa/process-template: ét kald med
-``--queue`` fylder køen, og kørsler uden ``--queue`` tømmer den.
+Flagene er de samme som i MBU's andre robotter: ``--queue`` fylder køen,
+``--process`` tømmer den (begge kan gives; så fyldes der først).
 
-Ét workitem = ét objekt (én sag, ét dokument). Det er bevidst:
+Ét workitem = én GO-sag (08-12-2026): sagen, dens dokumenter (inkl.
+journalnotater) og dens indsatser, i den rækkefølge. For ELM findes barnets
+digitale mappe i stedet for at oprette en sag. Det er samme kode som
+``konv load alle --noegle <sag>``, så det der afprøves lokalt er det en
+worker kører. Se src/konvertering/sagskoersel.py.
 
-* et dokument der fejler blokerer ikke de 40.000 andre
-* Automation Servers indbyggede "pending user" bliver arbejdslisten for
-  fagpersonerne — de kan se præcis hvilke sager der kræver stillingtagen
-* genkørsel af ét objekt er ét klik i web-fladen
+* en sag der fejler blokerer ikke de andre
+* et workitem er kun "complete" når sagen og ALT dens indhold er indlæst;
+  ellers "pending user" med grunden
+* genkørsel er sikker: det der allerede er indlæst springes over
 
-Registrér én proces pr. objekttype i Automation Server, alle med samme
-git-repo, og styr forskellen via trigger-parametrene:
+Én proces og én kø pr. bølge; bølgen sættes på triggeren:
 
-    Proces "Konv – sager"      parametre:  --fase sag --boelge ppr
-    Proces "Konv – sager (kø)" parametre:  --fase sag --boelge ppr --queue
-    Proces "Konv – dokumenter" parametre:  --fase dokument --boelge ppr
+    Proces "Konv – PPR (fyld)"   parametre:  --boelge ppr --queue
+    Proces "Konv – PPR"          parametre:  --boelge ppr --process [--live]
+    Én sag i køen (test)         parametre:  --queue --noegle PPR-2022-001817-004
 
-Bølgen sættes på triggeren, ikke i koden. Så kan den samme proces bruges
-til alle ti bølger ved at rette ét felt i web-fladen — og hvilken bølge en
-session kørte, står i dens parametre bagefter.
+Uden --live gælder KONV_DRY_RUN fra workerens .env (sæt den til 1).
 
-Rækkefølgen er en hård afhængighed: sager skal være indlæst før dokumenter,
-parter og notater. Kør dem som separate trin, ikke parallelt.
+Referencen er ``<bølge>_<GO-sags-id>`` — aldrig et CPR.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ import logging
 import os
 import sys
 
+import httpx
 from automation_server_client import (  # type: ignore[import-not-found]
     AutomationServer,
     Credential,
@@ -45,16 +46,21 @@ from konvertering.app import byg_kontekst, opsaet_logging
 from konvertering.config import Settings
 from konvertering.db import Database
 from konvertering.idmap import afslut_run, opret_run
-from konvertering.loaders import LOADERS
-from konvertering.sbsys.errors import AutentifikationsFejl, PermanentFejl
+from konvertering.sagskoersel import (
+    AFVENTER_BRUGER,
+    SagsKoersel,
+    boelgens_sager,
+    workitem_reference,
+    workitem_udfald,
+)
+from konvertering.sbsys.errors import (
+    AutentifikationsFejl,
+    CertifikatFejl,
+    KonverteringsFejl,
+    VaertsnavnFejl,
+)
 
 log = logging.getLogger(__name__)
-
-TABELLER = {
-    "sag": "stg.v_sager_til_indlaesning",
-    "dokument": "stg.v_dokumenter_til_indlaesning",
-}
-
 
 def _credential(ats: AutomationServer, navn: str) -> Credential | None:
     """Hent en credential, eller None hvis den ikke findes.
@@ -100,7 +106,7 @@ def _hent_credentials(ats: AutomationServer) -> None:
             "username = SBSYS-brugernavn og password = adgangskode."
         )
 
-    db = Credential.get_by_name(ats, "konv-database")
+    db = _credential(ats, "konv-database")
     if db and db.username:
         os.environ.setdefault("KONV_DB_TRUSTED", "0")
         os.environ.setdefault("KONV_DB_BRUGER", db.username)
@@ -109,90 +115,139 @@ def _hent_credentials(ats: AutomationServer) -> None:
             os.environ.setdefault(noegle, str(vaerdi))
 
 
-async def populate_queue(
-    workqueue: Workqueue, fase: str, settings: Settings, valgt_boelge: str | None
-) -> None:
-    """Læg ét workitem pr. objekt der mangler indlæsning.
+def _referencer_i_koeen(workqueue: Workqueue) -> set[str]:
+    """Alle referencer der allerede står i køen, uanset status.
 
-    ``reference`` sættes til bølge + kilde-nøgle. Automation Server viser den
-    i web-fladen, så et fejlet item kan slås direkte op i GO og i konv.id_map
-    — og man kan se hvilken bølge det hørte til uden at åbne det.
+    Samme opslag som MBU's andre robotter (helpers/ats_functions.py:
+    get_workqueue_items): ATS' REST-API med ATS_URL og ATS_TOKEN, som
+    Automation Server selv sætter på workeren. 200 pr. side er maks.
+    """
+    url, token = os.environ.get("ATS_URL"), os.environ.get("ATS_TOKEN")
+    if not url or not token:
+        raise OSError("ATS_URL eller ATS_TOKEN er ikke sat i miljøet")
+
+    referencer: set[str] = set()
+    side = 1
+    with httpx.Client(headers={"Authorization": f"Bearer {token}"}, timeout=60) as http:
+        while True:
+            svar = http.get(f"{url}/workqueues/{workqueue.id}/items",
+                            params={"page": side, "size": 200})
+            svar.raise_for_status()
+            raekker = svar.json().get("items", [])
+            if not raekker:
+                return referencer
+            referencer.update(str(r["reference"]) for r in raekker if r.get("reference"))
+            side += 1
+
+
+async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge: str) -> None:
+    """Læg ét workitem pr. GO-sag i bølgen (alle sager i stg.sag).
+
+    Behandlingen afgør hvad der allerede er konverteret: en færdig sag bliver
+    "complete" med det samme uden at sende noget (09-12-2026).
     """
     db = Database(settings.db)
     valgt_boelge = boelge.valider(db, valgt_boelge)
-    view = TABELLER[fase]
 
-    # Sideopdelt frem for streamet: koeen kan have hundredtusinder af
-    # objekter, og en cursor der staar aaben gennem lige saa mange HTTP-kald
-    # til Automation Server er unoedigt skroebelig.
-    filter_sql = " AND boelge = ?" if valgt_boelge else ""
-    raekker = db.hent_i_sider(
-        view, filter_sql, parametre=(valgt_boelge,) if valgt_boelge else ()
-    )
+    # Står referencen i køen i forvejen — uanset status — lægges den ikke
+    # igen. Som i MBU's andre robotter: ét workitem pr. sag. Et item der
+    # står som "pending user" eller "failed" genoptages fra ATS, ikke ved
+    # at fylde køen igen.
+    i_koeen = _referencer_i_koeen(workqueue)
 
-    antal = 0
-    for raekke in raekker:
+    antal = allerede = 0
+    for raekke in boelgens_sager(db, valgt_boelge):
+        noegle = str(raekke["kilde_noegle"])
+        reference = workitem_reference(raekke.get("boelge"), noegle)
+        if reference in i_koeen:
+            allerede += 1
+            continue
         workqueue.add_item(
-            data={
-                "fase": fase,
-                "kilde_noegle": raekke["kilde_noegle"],
-                "boelge": raekke.get("boelge"),
-            },
-            reference=f"{raekke.get('boelge') or '-'}/{raekke['kilde_noegle']}"[:100],
+            data={"sag_noegle": noegle, "boelge": raekke.get("boelge")},
+            reference=reference,
         )
+        i_koeen.add(reference)
         antal += 1
 
-    log.info("Lagde %d %s-objekter i køen (bølge: %s)", antal, fase, valgt_boelge or "alle")
-    if antal == 0 and valgt_boelge:
+    log.info("Lagde %d sager i køen (bølge: %s); %d stod der i forvejen",
+             antal, valgt_boelge, allerede)
+    db.luk()
+    if antal == 0 and allerede == 0:
         # En tom kø ser ud som en vellykket kørsel i enhver rapport.
         raise boelge.TomBoelge(
-            f"Bølgen '{valgt_boelge}' har ingen {fase}-objekter. "
+            f"Bølgen '{valgt_boelge}' har ingen sager i stg.sag. Er extract kørt? "
             f"Tjek bølgetildelingen og stg.v_boelge_mangler."
         )
-    db.luk()
 
 
-async def process_workqueue(
-    workqueue: Workqueue, fase: str, settings: Settings, valgt_boelge: str | None
-) -> None:
+async def populate_one(workqueue: Workqueue, settings: Settings, noegle: str) -> None:
+    """``--queue --noegle <GOSagsID>``: læg kun denne ene sag i køen (09-12-2026).
+
+    Samme workitem som en hel bølges (reference ``<bølge>_<GOSagsID>``), så
+    ``--process`` behandler den som alle andre. Sagen skal stå i stg.sag.
+    """
+    db = Database(settings.db)
+    try:
+        raekke = db.hent_en("SELECT kilde_noegle, boelge FROM stg.sag WHERE kilde_noegle = ?",
+                            noegle)
+    finally:
+        db.luk()
+    if raekke is None:
+        raise boelge.TomBoelge(
+            f"Sagen {noegle} findes ikke i stg.sag. Er extract kørt (og med den rigtige kilde)?")
+    reference = workitem_reference(raekke.get("boelge"), noegle)
+    if reference in _referencer_i_koeen(workqueue):
+        log.info("Sagen står allerede i køen (%s) — ikke lagt igen", reference)
+        return
+    workqueue.add_item(data={"sag_noegle": noegle, "boelge": raekke.get("boelge")},
+                       reference=reference)
+    log.info("Lagde én sag i køen: %s", reference)
+
+
+async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boelge: str) -> None:
     db = Database(settings.db)
     valgt_boelge = boelge.valider(db, valgt_boelge)
     run_id = opret_run(
         db, fase="load", miljoe=settings.miljoe, dry_run=settings.dry_run,
-        objekt_type=fase, kodeversion=settings.kodeversion,
+        objekt_type="alle", kodeversion=settings.kodeversion,
         as_session_id=os.environ.get("ATS_SESSION_ID"),
         boelge=valgt_boelge, maal=settings.sbsys.base_url,
     )
     kontekst = byg_kontekst(settings, run_id, valgt_boelge)
-    loader = LOADERS[fase](kontekst)
-    indlaest = fejlet = 0
+    # Én pr. worker: opslag (katalog, brugere, mapper) bygges kun én gang.
+    koersel = SagsKoersel(kontekst)
+    faerdige = ufaerdige = 0
 
     try:
         for item in workqueue:
             with item:
-                kilde_noegle = item.data.get("kilde_noegle")
-                if not kilde_noegle:
-                    raise WorkItemError("workitem mangler kilde_noegle")
+                sag_noegle = item.data.get("sag_noegle")
+                if not sag_noegle:
+                    raise WorkItemError("workitem mangler sag_noegle")
                 try:
-                    resultat = loader.behandl_noegle(str(kilde_noegle))
-                except AutentifikationsFejl:
-                    # Servicekontoen er nede. Stop hele sessionen frem for at
-                    # brænde resten af køen af på samme fejl.
+                    res = koersel.koer(str(sag_noegle))
+                except (AutentifikationsFejl, VaertsnavnFejl, CertifikatFejl):
+                    # Fejl i opsætningen (login, vært, certifikat), ikke i
+                    # sagens data. Stop sessionen frem for at brænde resten
+                    # af køen af på samme fejl.
                     raise
-                except PermanentFejl as e:
-                    # Data er forkerte — en fagperson skal se på det.
+                except KonverteringsFejl as e:
+                    # Den rene KonverteringsFejl er "mange filer i træk
+                    # mangler" = forkert KONV_FIL_ROD: også opsætning. Alle
+                    # underklasser (PermanentFejl m.fl.) er sagens egne.
+                    if type(e) is KonverteringsFejl:
+                        raise
                     raise WorkItemError(str(e)) from e
 
-                if resultat.indlaest:
-                    indlaest += 1
-                    item.complete("Indlæst i SBSYS")
-                elif resultat.afvist or resultat.fejlet:
-                    fejlet += 1
-                    item.pending_user("Kræver stillingtagen — se konv.afvist")
+                handling, tekst = workitem_udfald(res)
+                if handling == AFVENTER_BRUGER:
+                    ufaerdige += 1
+                    item.pending_user(tekst)
                 else:
-                    item.complete("Sprunget over (allerede indlæst eller dry-run)")
+                    faerdige += 1
+                    item.complete(tekst)
 
-        afslut_run(db, run_id, "ok", f"indlæst={indlaest} fejlet={fejlet}")
+        afslut_run(db, run_id, "ok", f"færdige={faerdige} ufærdige={ufaerdige}")
     except Exception as e:
         afslut_run(db, run_id, "fejlet", str(e)[:1000])
         raise
@@ -201,27 +256,63 @@ async def process_workqueue(
         db.luk()
 
 
-def main() -> None:
+def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--fase", required=True, choices=sorted(TABELLER))
-    p.add_argument("--boelge", default=None, help="Bølgekode, fx ppr eller dagtilbud-4")
-    p.add_argument("--queue", action="store_true", help="Fyld køen i stedet for at tømme den")
-    args, _ = p.parse_known_args()
+    p.add_argument("--boelge", default=None,
+                   help="Bølgekode: ppr, borgersager, emnesager eller digitale-mapper")
+    # Samme flag som MBU's andre robotter (fx rpa-udskrivning-fritvalg):
+    # --queue fylder køen, --process tømmer den. Begge kan gives; så fyldes
+    # der først.
+    p.add_argument("--queue", action="store_true", help="Fyld køen")
+    p.add_argument("--process", action="store_true", help="Tøm køen")
+    p.add_argument("--noegle", default=None, metavar="GOSAGSID",
+                   help="Kun med --queue: læg kun denne ene GO-sag i køen. Sagen skal stå "
+                        "i stg.sag")
+    p.add_argument("--live", action="store_true",
+                   help="Send rigtigt til SBSYS. Uden flaget gælder KONV_DRY_RUN (standard 1)")
+    args, ukendte = p.parse_known_args()
+    # Hver kørsel skal sige om den fylder eller tømmer køen (09-12-2026): der
+    # køres ingen kode uden at man ved hvilken af delene.
+    if not (args.queue or args.process):
+        p.error("angiv --queue og/eller --process")
+    if args.noegle and not args.queue:
+        p.error("--noegle bruges kun med --queue: --queue --noegle <GOSagsID>, og derefter "
+                "--process som altid")
+    if args.noegle and args.process:
+        p.error("--noegle bruges kun med --queue. --process tømmer altid hele køen")
+    if not (args.boelge or args.noegle):
+        p.error("--queue/--process kræver --boelge (eller --queue --noegle <GOSagsID>)")
+    if ukendte:
+        # En stavefejl på triggeren (fx "--Live") må ikke ignoreres lydløst.
+        log.warning("Ukendte parametre ignoreres: %s", " ".join(ukendte))
 
     ats = AutomationServer.from_environment()
     _hent_credentials(ats)
 
+    if args.live:
+        # Triggeren vinder over .env: workerens .env står på dry-run, og
+        # live slås til for én proces ad gangen, synligt i dens parametre.
+        os.environ["KONV_DRY_RUN"] = "0"
     settings = Settings.fra_environment()
+    if not settings.dry_run:
+        # Krav der kun gælder når der faktisk sendes — som i `konv --live`.
+        settings.valider()
     opsaet_logging(settings)
+    tilstand = "DRY-RUN — intet sendes til SBSYS" if settings.dry_run else "LIVE — sendes til SBSYS"
+
+    if args.noegle:
+        log.info("Én sag i køen (%s)", args.noegle)
+        asyncio.run(populate_one(ats.workqueue(), settings, args.noegle.strip()))
+        return 0
+
+    log.info("Bølge %s: %s", args.boelge, tilstand)
     workqueue = ats.workqueue()
-
     if args.queue:
-        asyncio.run(populate_queue(workqueue, args.fase, settings, args.boelge))
-        return
-
-    asyncio.run(process_workqueue(workqueue, args.fase, settings, args.boelge))
+        asyncio.run(populate_queue(workqueue, settings, args.boelge))
+    if args.process:
+        asyncio.run(process_workqueue(workqueue, settings, args.boelge))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
-    sys.exit(0)
+    sys.exit(main())

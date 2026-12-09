@@ -50,8 +50,9 @@ from .files import FilOpslag
 from .hashing import kort_noegle
 from .idmap import IdMap, afslut_run, opret_run, tidligere_maal
 from .loaders import LOADERS, boelge_filter
-from .mapping import indlaes_csv, skriv_mangler_csv, skriv_mappe
+from .mapping import aktive_testvaerdier, indlaes_mapping, skriv_mangler_csv, skriv_mappe
 from .models import Objekttype
+from .sagskoersel import SagsKoersel
 from .sbsys.errors import (
     AutentifikationsFejl,
     CertifikatFejl,
@@ -169,6 +170,8 @@ def _env_diagnose(env_status: str) -> int:
 
 
 _VARIABEL = re.compile(r"\$\(([A-Za-z_][A-Za-z0-9_]*)(?:\|([^)]*))?\)")
+# Variabler med dette præfiks hentes fra miljøet (.env), hvis --var ikke giver dem.
+ENV_PRAEFIKS = "TEST_"
 
 
 def erstat_variabler(sql: str, tildelinger: list[str]) -> tuple[str, list[str]]:
@@ -197,12 +200,43 @@ def erstat_variabler(sql: str, tildelinger: list[str]) -> tuple[str, list[str]]:
         navn, standard = m.group(1), m.group(2)
         if navn in vaerdier:
             return vaerdier[navn]
+        if navn.startswith(ENV_PRAEFIKS) and (fra_env := os.environ.get(navn, "").strip()):
+            # Fra .env, så fx et rigtigt sagsnummer aldrig skal skrives på
+            # kommandolinjen eller i filen. Kun TEST_-navne: et script må
+            # aldrig kunne trække et kodeord ind i SQL'en. Apostroffer
+            # fordobles, da værdien står inde i en N'...'-streng.
+            return fra_env.replace("'", "''")
         if standard is not None:
             return standard
         mangler.append(navn)
         return m.group(0)
 
     return _VARIABEL.sub(erstat, sql), sorted(set(mangler))
+
+
+GO_KILDE = "GOStaging.dbo"
+_SKEMANAVN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?")
+
+
+def skift_kilde(sql: str, kilde: str) -> str:
+    """Peg extract på en anden kilde end ``GOStaging.dbo``.
+
+    Til simulering: tabeller med præcis GOStaging's form, men falske data
+    (sql/998_gofake_kilde.sql). Selve extract-filen ændres ikke, så den
+    stadig kan køres i SSMS mod det rigtige dump.
+
+    Kun ``GOStaging.dbo.`` foran et tabelnavn erstattes. Navnet valideres:
+    det sættes ind i SQL, og et skemanavn kan ikke være en parameter.
+    """
+    if not _SKEMANAVN.fullmatch(kilde):
+        raise KonfigurationsFejl(
+            f"--kilde skal være SKEMA eller DATABASE.SKEMA, ikke '{kilde}'")
+    if kilde.lower() == GO_KILDE.lower():
+        return sql
+    antal = sql.count(f"{GO_KILDE}.")
+    if not antal:
+        raise KonfigurationsFejl(f"Scriptet læser ikke fra {GO_KILDE} — --kilde giver ingen mening her")
+    return sql.replace(f"{GO_KILDE}.", f"{kilde}.")
 
 
 def _sniff_kodning(sti: Path) -> str:
@@ -323,6 +357,9 @@ def _parser() -> argparse.ArgumentParser:
     d_koer.add_argument("fil", type=Path)
     d_koer.add_argument("--var", action="append", default=[], metavar="NAVN=VÆRDI",
                         help="Erstat $(NAVN) i scriptet. Kan gentages")
+    d_koer.add_argument("--kilde", default=None, metavar="SKEMA",
+                        help="Læs fra en anden kilde end GOStaging.dbo, fx "
+                             "SBSYS_KONV.gofake (falske data med GOStaging's form)")
     d_koer.add_argument("--raekker", type=int, default=40,
                         help="Højst så mange rækker pr. resultatsæt. 0 = alle")
     d_nul = db.add_parser(
@@ -338,7 +375,10 @@ def _parser() -> argparse.ArgumentParser:
                             "Standard: rapporter/oprettede-foer-nulstilling.csv")
 
     mapping = under.add_parser("mapping").add_subparsers(dest="mapping_kommando", required=True)
-    mapping.add_parser("load", help="Indlæs mapping/*.csv i map.kodeliste")
+    m_load = mapping.add_parser("load", help="Indlæs mapping/*.csv i map.kodeliste")
+    m_load.add_argument("--ryd", action="store_true",
+                        help="Deaktivér bagefter rækker i map.kodeliste der ikke længere står "
+                             "i mapping/*.csv (gyldig = 0, intet slettes)")
     m_mangler = mapping.add_parser("mangler", help="Eksportér uafklarede værdier")
     m_mangler.add_argument("--ud", type=Path, default=Path("rapporter/mangler.csv"))
     m_gem = mapping.add_parser(
@@ -360,9 +400,13 @@ def _parser() -> argparse.ArgumentParser:
                         help="Spring SHA-256 over — meget hurtigere ved første gennemløb")
 
     load = under.add_parser("load", help="Indlæs en objekttype i SBSYS")
-    load.add_argument("objekt_type", choices=sorted(LOADERS))
+    load.add_argument("objekt_type", choices=[*sorted(LOADERS), ALLE],
+                      help=f"Én objekttype, eller '{ALLE}': " + " -> ".join(ALLE_RAEKKEFOELGE)
+                      + " i den rækkefølge")
     load.add_argument("--graense", type=int, default=None)
-    load.add_argument("--noegle", default=None, help="Kør kun ét objekt")
+    load.add_argument("--noegle", default=None,
+                      help="Kør kun ét objekt. Med 'alle': én GO-sag med dens dokumenter "
+                           "og indsatser (som et workitem i Automation Server)")
     load.add_argument("--boelge", default=None,
                       help="Kør kun én bølge, fx ppr eller dagtilbud-4")
     load.add_argument("--vis-payload", action="store_true",
@@ -399,7 +443,8 @@ def _parser() -> argparse.ArgumentParser:
         "opslag", help="Hent SBSYS' egne lister (afdelinger, skabeloner) som CSV")
     opslag.add_argument(
         "hvad",
-        choices=["afdelinger", "skabeloner", "brugere", "mig", "katalog", "tilbud"])
+        choices=["afdelinger", "skabeloner", "statusser", "dokumentarter", "brugere", "mig",
+                 "katalog", "tilbud"])
     opslag.add_argument("--ud", type=Path, default=None,
                         help="Standard: rapporter/<hvad>-fra-sbsys.csv")
 
@@ -425,11 +470,86 @@ def _parser() -> argparse.ArgumentParser:
     kald.add_argument("metode", help="GET, OPTIONS, POST ...")
     kald.add_argument("sti", help="Fx /bu_api/sag_foranstaltning")
     kald.add_argument("--base", default=None, help="Anden vært end SBSYS_BASE_URL")
+    kald.add_argument("--bu", action="store_true",
+                      help="Kald Børn og Unge-API'et (værten i SBSYS_BU_BASE_URL)")
+    kald.add_argument("--core", action="store_true",
+                      help="Kald SBSYS' core-API (værten i SBSYS_CORE_BASE_URL)")
+    kald.add_argument("--gateway", action="store_true",
+                      help="Kald SBSIP-gatewayen (SBSIP_GATEWAY_URL), fx /resources/person/sbsys")
     kald.add_argument("--krop", type=Path, default=None, help="JSON-fil som request-body")
+    kald.add_argument("--ud", type=Path, default=None, metavar="FIL",
+                      help="Skriv HELE svaret til en fil (UTF-8). Skærmen viser kun "
+                           "de første 20.000 tegn")
     kald.add_argument("--jatak", action="store_true",
                       help="Påkrævet for POST/PUT/PATCH/DELETE — de kan ændre data")
 
     under.add_parser("env", help="Vis hvilken .env der læses, og hvad der mangler")
+
+    vaerdi = under.add_parser(
+        "vaerdier", help="Værdimapping trin 1: saml GO's stavemåder til de værdier der er brug for")
+    v_under = vaerdi.add_subparsers(dest="vaerdier_kommando", required=True)
+    v_saml = v_under.add_parser(
+        "saml", help="Læs distinkte_vaerdier.xlsx og foreslå hvilke stavemåder der er samme værdi")
+    v_saml.add_argument("fil", type=Path, help="Excel-fil med én fane pr. GO-kolonne")
+    v_saml.add_argument("--ud", type=Path, default=None,
+                        help="Mappe til gennemsynet. Standard: samme mappe som Excel-filen")
+    v_saml.add_argument("--tidligere", type=Path, default=None, metavar="GENNEMSYN",
+                        help="Et tidligere gennemgået *-gennemsyn.xlsx: dine afgørelser "
+                             "kopieres ind, så kun nye GO-værdier skal gennemgås")
+    v_saml.add_argument("--overskriv", action="store_true",
+                        help="Overskriv eksisterende filer — også en gennemgang du er i gang med")
+    v_map = v_under.add_parser(
+        "mapning", help="Trin 2: læs det gennemgåede gennemsyn og byg mappingrækker mod SBSYS")
+    v_map.add_argument("fil", type=Path, help="Den gennemgåede *-gennemsyn.xlsx")
+    v_map.add_argument("--sbsys", action="append", default=[], metavar="LISTE=FIL",
+                       help="SBSYS' valgmuligheder som JSON, fx "
+                            "bevillingssted=rapporter/bevillingssted-liste-prod.json. Kan gentages")
+    v_map.add_argument("--hent-sbsys", action="store_true",
+                       help="Hent SBSYS' valglister (bevillingssted, kommune, klassetrin) "
+                            "direkte fra BU-API'et med GET i stedet for --sbsys-filer")
+    v_map.add_argument("--ud", type=Path, default=None,
+                       help="Mappe til resultatet. Standard: samme mappe som gennemsynet")
+    v_map.add_argument("--gem-db", action="store_true",
+                       help="Gem nøgletabellen i map.vaerdilistemulighed (erstatter indholdet)")
+    v_map.add_argument("--flet", action="append", default=[], metavar="LISTE",
+                       help="Flet listens 'klar'-rækker ind i mapping/tilbudsfeltvaerdi.csv "
+                            "(eksisterende nøgler erstattes). Kan gentages")
+
+    v_sb = v_under.add_parser(
+        "sagsbehandlere", help="Rens GO's sagsbehandlere til AZ-identer mod LIS' brugerliste")
+    v_sb.add_argument("fil", type=Path,
+                      help="distinkte_vaerdier.xlsx (kun fanen Sagsbehandler læses)")
+    v_sb.add_argument("--brugerliste", type=Path, required=True,
+                      help="LIS' brugerhistorik (IDENT, NAVN, STARTDATO, SLUTDATO, AKTIV)")
+    v_sb.add_argument("--tidligere", type=Path, default=None, metavar="GENNEMSYN",
+                      help="Et tidligere sagsbehandlere-gennemsyn.xlsx: afgørelserne kopieres ind")
+    v_sb.add_argument("--ud", type=Path, default=None,
+                      help="Mappe til gennemsynet. Standard: samme mappe som fil. "
+                           "Aldrig i repoet (persondata)")
+    v_sb.add_argument("--overskriv", action="store_true")
+
+    v_sbg = v_under.add_parser(
+        "sagsbehandlere-gem",
+        help="Gem det GENNEMGÅEDE sagsbehandlere-gennemsyn i nøgletabellen "
+             "(map.vaerdilistemulighed): GO-stavemåde -> AZ-ident")
+    v_sbg.add_argument("fil", type=Path, nargs="+",
+                       help="De gennemgåede sagsbehandlere-gennemsyn.xlsx. Flere filer gemmes "
+                            "SAMMEN (fx første runde + en ny runde); står samme stavemåde i "
+                            "flere, vinder den sidste fil. Listen i tabellen erstattes helt")
+
+    v_sys = v_under.add_parser(
+        "systembrugere",
+        help="Sagsbehandlerne der skal være BRUGERE i SBSYS: tjek mod LIS' brugerliste")
+    v_sys.add_argument("filer", type=Path, nargs="+",
+                       help="Lister med 'Navn (azxxxxx)' i første kolonne")
+    v_sys.add_argument("--brugerliste", type=Path, required=True,
+                       help="LIS' brugerhistorik (IDENT, NAVN, STARTDATO, SLUTDATO, AKTIV)")
+    v_sys.add_argument("--ud", type=Path, default=None,
+                       help="Mappe til Excel-filen. Standard: den første listes mappe. "
+                            "Aldrig i repoet (persondata)")
+    v_sys.add_argument("--overskriv", action="store_true")
+    v_sys.add_argument("--gem-db", action="store_true",
+                       help="Gem også i map.vaerdilistemulighed (liste 'systembruger', erstattes)")
 
     spec = under.add_parser(
         "spec", help="Læs SBSYS' egen OpenAPI-beskrivelse — stier, felter, nøglekandidater")
@@ -454,7 +574,37 @@ def _parser() -> argparse.ArgumentParser:
     status.add_argument("--boelge", default=None)
     status.add_argument("--noegle", default=None,
                         help="Vis ét objekt: hvad blev det til i SBSYS, og hvornår")
+    personer = under.add_parser(
+        "personer", help="Børnene en bølge skal bruge").add_subparsers(
+        dest="personer_kommando", required=True)
+    p_sikr = personer.add_parser(
+        "sikr", help="Tæl hvor mange af bølgens børn der findes / mangler i SBSYS "
+                     "(kun læsning; ingen CPR'er vises)")
+    p_sikr.add_argument("--boelge", required=True, help="Fx ppr, borgersager, emnesager")
+    p_sikr.add_argument("--graense", type=int, default=None,
+                        help="Tjek kun så mange forskellige børn, fx 10")
     under.add_parser("selvtest", help="Kontrollér konfiguration og forbindelser")
+    kon = under.add_parser(
+        "kontroller", help="Kontrollér ALLE id'er og navne konverteringen bruger mod SBSYS "
+                           "(kun læsning)")
+    kon.add_argument("--brugere", action="store_true",
+                     help="Tjek også at sagsbehandlernes/systembrugernes AZ-identer findes "
+                          "som brugere (~1.100 opslag; kun antal vises)")
+    kon.add_argument("--forslag", action="store_true",
+                     help="Find nye id'er ud fra navnene og skriv dem i mapping/*.csv "
+                          "(kun hvor navnet findes præcis én gang). Gennemse med git diff")
+    kon.add_argument("--daekning", action="store_true",
+                     help="Kan ALLE GO's værdier i indsatsernes felter omsættes? Hver "
+                          "forskellig værdi fra GOStaging omsættes som konverteringen gør "
+                          "(skriver rapporter/daekning-prod.csv)")
+    kon.add_argument("--sagsbehandlere", type=Path, default=None, metavar="EXCELFIL",
+                     help="Kan alle GO's sagsbehandlere (sager og indsatser) kobles? Kun antal "
+                          "i terminalen; de ikke-koblede skrives i EXCELFIL, som skal ligge "
+                          "UDEN FOR repoet (navne)")
+    kon.add_argument("--brugerliste", type=Path, default=None,
+                     help="Med --sagsbehandlere: LIS' brugerhistorik (IDENT, NAVN, ..., AKTIV). "
+                          "Viser om de personer der ikke findes i SBSYS, er aktive")
+    kon.add_argument("--ud", type=Path, default=Path("rapporter/kontrol-prod.csv"))
     return p
 
 
@@ -466,6 +616,17 @@ def main(argv: list[str] | None = None) -> int:
     # Skal kunne køres NÅR konfigurationen fejler — derfor før valideringen.
     if args.kommando == "env":
         return _env_diagnose(env_status)
+    # Læser kun en Excel-fil og skriver CSV — ingen database, ingen SBSYS.
+    if args.kommando == "vaerdier":
+        if args.vaerdier_kommando == "mapning":
+            return _vaerdier_mapning(args)
+        if args.vaerdier_kommando == "sagsbehandlere":
+            return _vaerdier_sagsbehandlere(args)
+        if args.vaerdier_kommando == "sagsbehandlere-gem":
+            return _vaerdier_sagsbehandlere_gem(args)
+        if args.vaerdier_kommando == "systembrugere":
+            return _vaerdier_systembrugere(args)
+        return _vaerdier_saml(args)
 
     try:
         settings = Settings.fra_environment()
@@ -518,6 +679,9 @@ def _udfoer(args, settings: Settings) -> int:
                 log.error("Filen findes ikke: %s", args.fil)
                 return 2
             sql, mangler = erstat_variabler(args.fil.read_text(encoding="utf-8"), args.var)
+            if args.kilde:
+                sql = skift_kilde(sql, args.kilde)
+                log.info("Kilden er %s i stedet for %s", args.kilde, GO_KILDE)
             if mangler:
                 log.warning("Uerstattede variabler i scriptet: %s", ", ".join(mangler))
             log.info("Kører %s", args.fil.name)
@@ -543,8 +707,16 @@ def _udfoer(args, settings: Settings) -> int:
 
         db = Database(settings.db)
         if args.mapping_kommando == "load":
-            antal = indlaes_csv(db, MAPPING_MAPPE)
-            log.info("Indlæste %d mapping-rækker", antal)
+            antal = indlaes_mapping(db, MAPPING_MAPPE, settings.miljoe)
+            log.info("Indlæste %d mapping-rækker (miljø: %s)", antal, settings.miljoe)
+            if getattr(args, "ryd", False):
+                from .mapping import ryd_foraeldede
+                gamle = ryd_foraeldede(db, MAPPING_MAPPE)
+                for r in gamle:
+                    # Brugerlisten kan rumme medarbejdernavne: kun listen vises.
+                    vis = "(navn skjult)" if r["liste"] == "bruger" else r["go_vaerdi"]
+                    log.info("Deaktiveret: %s | %s", r["liste"], vis)
+                log.info("%d forældede rækker deaktiveret (gyldig = 0)", len(gamle))
             return 0
         if args.mapping_kommando == "gem":
             talt = skriv_mappe(db, args.ud)
@@ -653,12 +825,353 @@ def _udfoer(args, settings: Settings) -> int:
     if args.kommando == "spec":
         return _spec(settings, args)
 
+    if args.kommando == "kontroller":
+        return _kontroller(settings, args)
+
+    if args.kommando == "personer":
+        return _personer_sikr(settings, args)
+
     if args.kommando == "selvtest":
         return _selvtest(settings)
 
     if args.kommando == "load":
         return _load(settings, args)
 
+    return 0
+
+
+def _vaerdier_mapning(args: argparse.Namespace) -> int:
+    from collections import Counter
+
+    from . import vaerdimapning as vm
+
+    if not args.fil.exists():
+        print(f"Findes ikke: {args.fil}", file=sys.stderr)
+        return 2
+    sbsys: dict[str, list[dict]] = {}
+    for tildeling in args.sbsys:
+        liste, _, fil = tildeling.partition("=")
+        if liste not in vm.SBSYS_LISTE_ID or not fil:
+            print(f"--sbsys skal være LISTE=FIL med LISTE en af {sorted(vm.SBSYS_LISTE_ID)}",
+                  file=sys.stderr)
+            return 2
+        sbsys[liste] = vm.laes_sbsys_liste(Path(fil))
+    if args.hent_sbsys:
+        try:
+            hentet = _hent_sbsys_lister([liste for liste in vm.HENTES_AUTOMATISK
+                                         if liste not in sbsys])
+        except (KonfigurationsFejl, KonverteringsFejl, RuntimeError) as e:
+            print(f"Kunne ikke hente SBSYS' lister: {e}", file=sys.stderr)
+            return 2
+        sbsys |= {liste: vm.laes_sbsys_liste_data(data) for liste, data in hentet.items()}
+    try:
+        valg = vm.laes_gennemsyn(args.fil)
+    except ValueError as e:
+        print(f"Intet skrevet. {e}", file=sys.stderr)
+        return 1
+    res = vm.byg(valg, sbsys)
+    raekker = vm.mapping_raekker(res, args.fil.name)
+    konflikter = vm.konflikter_med_mapping(
+        raekker, vm.eksisterende(SQL_MAPPE.parent / "mapping" / "tilbudsfeltvaerdi.csv"))
+
+    mappe = args.ud or args.fil.parent
+    stamme = args.fil.stem.removesuffix("-gennemsyn")
+    xlsx = vm.skriv_xlsx(res, konflikter, mappe / f"{stamme}-mapning.xlsx")
+    ud_csv = vm.skriv_csv(raekker, mappe / f"{stamme}-tilbudsfeltvaerdi.csv")
+    muligheder = vm.vaerdilistemuligheder(res)
+    ud_muligheder = vm.skriv_muligheder_xlsx(
+        muligheder, mappe / f"{stamme}-vaerdilistemuligheder.xlsx")
+
+    print(f"{'liste':16}{'stavemåder':>11}{'klar':>7}{'mangler_i_sbsys':>17}"
+          f"{'ikke_tjekket':>14}{'uafklaret':>11}{'ingen_tekstmatch':>18}")
+    for liste in sorted({v.liste for v in valg}):
+        s = Counter(v.status for v in valg if v.liste == liste)
+        print(f"{liste:16}{sum(s.values()):>11}{s[vm.KLAR]:>7}{s[vm.MANGLER_I_SBSYS]:>17}"
+              f"{s[vm.IKKE_TJEKKET]:>14}{s[vm.UAFKLARET]:>11}{s[vm.INGEN_TEKSTMATCH]:>18}")
+    print(f"\n  {len(res.tjek)} ting at tjekke, {len(konflikter)} konflikter med den nuværende mapping")
+    print(f"  oversigt:      {xlsx}")
+    print(f"  mappingrækker: {ud_csv} ({len(raekker)} rækker, kun 'klar')")
+    typer = Counter(m["noegletype"] for m in muligheder)
+    print(f"  nøgletabel:    {ud_muligheder} ({len(muligheder)} rækker: "
+          + ", ".join(f"{k} {n}" for k, n in sorted(typer.items())) + ")")
+    if not sbsys:
+        print("\nIngen SBSYS-lister givet, så intet er 'klar'. Brug --sbsys LISTE=FIL.")
+    if args.gem_db:
+        ikke_tjekket = sorted({v.liste for v in valg if v.status == vm.IKKE_TJEKKET})
+        if ikke_tjekket:
+            print(f"--gem-db: {', '.join(ikke_tjekket)} er ikke tjekket mod SBSYS. "
+                  f"Brug --hent-sbsys. Intet gemt.", file=sys.stderr)
+            return 1
+        db = Database(Settings.fra_environment().db)
+        try:
+            antal = vm.gem_i_db(db, muligheder, args.fil.name,
+                                lister=sorted({v.liste for v in valg}))
+        finally:
+            db.luk()
+        print(f"  gemt i db:     map.vaerdilistemulighed ({antal} rækker, erstattet)")
+    for liste in args.flet:
+        if liste not in sbsys:
+            print(f"--flet {liste}: listen er ikke tjekket mod SBSYS (mangler --sbsys "
+                  f"{liste}=FIL). Intet flettet.", file=sys.stderr)
+            return 1
+        kolonner = vm.kolonner_for(liste)
+        valgte = [r for r in raekker if r["go_vaerdi"].split("|", 1)[0] in kolonner]
+        maal = SQL_MAPPE.parent / "mapping" / "tilbudsfeltvaerdi.csv"
+        # GO-værdier i listen der IKKE længere er klar: deres gamle map-række skal væk,
+        # ellers mapper konverteringen stadig til det gamle mål.
+        ikke_klar = {f"{kolonne}|{v.go_vaerdi}" for v in valg
+                     if v.liste == liste and v.status != vm.KLAR for kolonne in v.go_kolonner}
+        erstattet, tilfoejet, fjernet = vm.flet(maal, valgte, ikke_klar)
+        print(f"\nFlettet {liste} ind i {maal}: {len(erstattet)} erstattet, "
+              f"{len(tilfoejet)} tilføjet, {len(fjernet)} fjernet")
+        for k in tilfoejet:
+            print(f"  tilføjet:  {k}")
+        for k in fjernet:
+            print(f"  fjernet:   {k}")
+    return 0
+
+
+def _hent_sbsys_lister(lister: list[str]) -> dict[str, object]:
+    """GET af SBSYS' valgmuligheder for hver liste via BU-API'et. Kun læsning."""
+    from . import vaerdimapning as vm
+
+    settings = Settings.fra_environment()
+    sbsys = settings.sbsys
+    if not sbsys.bu_base_url:
+        raise RuntimeError("SBSYS_BU_BASE_URL er ikke sat i .env")
+    sbsys = replace(sbsys, base_url=sbsys.bu_base_url)
+    print(f"Henter valglister fra {sbsys.base_url}")
+    kontekst = byg_kontekst(replace(settings, sbsys=sbsys))
+    ud: dict[str, object] = {}
+    try:
+        for liste in lister:
+            nr = vm.SBSYS_LISTE_ID[liste]
+            svar = kontekst.klient.kald(
+                "GET", f"/bu_api/tilbudfeltvaerdiliste/{nr}/tilbudfeltvaerdilistemulighed",
+                operation="vaerdier_mapning", forventede_status=(200,))
+            ud[liste] = svar.krop
+            antal = len(svar.krop) if isinstance(svar.krop, list) else "?"
+            print(f"  {liste:15} liste {nr:>3}: {antal} valgmuligheder")
+    finally:
+        kontekst.klient.luk()
+    return ud
+
+
+def _vaerdier_systembrugere(args: argparse.Namespace) -> int:
+    """Persondata: kun ANTAL i terminalen. Navne og AZ-identer kun i Excel-filen."""
+    from . import sagsbehandlere as sb
+    from . import systembrugere as sy
+    from . import vaerdimapning as vm
+
+    for sti in (*args.filer, args.brugerliste):
+        if not sti.exists():
+            print(f"Findes ikke: {sti}", file=sys.stderr)
+            return 2
+    mappe = (args.ud or args.filer[0].parent).resolve()
+    repo = SQL_MAPPE.parent.resolve()
+    if mappe == repo or repo in mappe.parents:
+        print(f"Filen indeholder navne og må ikke ligge i repoet ({repo}). "
+              f"Brug --ud til en mappe udenfor.", file=sys.stderr)
+        return 2
+    ud = mappe / "systembrugere-gennemsyn.xlsx"
+    if ud.exists() and not args.overskriv:
+        print(f"{ud} findes allerede. Intet er overskrevet. Brug --overskriv.",
+              file=sys.stderr)
+        return 1
+    try:
+        personer = sb.laes_brugerliste(args.brugerliste)
+        lister = {f.name: sy.laes_liste(f) for f in args.filer}
+    except ValueError as e:
+        print(f"Intet skrevet. {e}", file=sys.stderr)
+        return 1
+    for navn, vaerdier in lister.items():
+        print(f"  {navn}: {len(vaerdier)} rækker")
+    brugere = sy.byg(lister, personer)
+    sy.skriv(brugere, ud)
+    c = sy.opsummering(brugere)
+    print(f"\n  {len(brugere)} forskellige sagsbehandlere:  klar {c[sy.KLAR]}   "
+          f"uafklaret {c[sy.UAFKLARET]}")
+    print(f"  heraf: ikke aktiv i brugerlisten {c['ikke aktiv']}, navn afviger "
+          f"{c['navn afviger']}, ingen AZ i værdien {c['ingen AZ']}")
+    print(f"  skrevet: {ud}")
+    if args.gem_db:
+        db = Database(Settings.fra_environment().db)
+        try:
+            # Hvem stod der i forvejen? De nye skal gives til LIS (09-12-2026),
+            # og bagefter kan tabellen ikke skelne dem: kilde er ens for alle.
+            foer = sy.noegler_i_tabellen(db)
+            antal = vm.gem_i_db(db, sy.noegle_raekker(brugere),
+                                ", ".join(lister)[:400], lister=[sy.LISTE])
+            nye = sy.nye_raekker_i_tabellen(db, foer)
+        finally:
+            db.luk()
+        print(f"  gemt i db:  map.vaerdilistemulighed (liste '{sy.LISTE}', {antal} rækker, "
+              f"kun klar, erstattet)")
+        nye_sti = sy.skriv_tabelraekker(nye, mappe / "systembrugere-nye-til-lis.xlsx")
+        print(f"  nye i forhold til før: {len(nye)} rækker (som i tabellen) -> {nye_sti}")
+    return 0
+
+
+def _vaerdier_sagsbehandlere_gem(args: argparse.Namespace) -> int:
+    """Persondata: kun ANTAL i terminalen — ingen navne, ingen AZ-identer."""
+    from . import sagsbehandlere as sb
+    from . import vaerdimapning as vm
+
+    filer = args.fil if isinstance(args.fil, list) else [args.fil]
+    for sti in filer:
+        if not sti.exists():
+            print(f"Findes ikke: {sti}", file=sys.stderr)
+            return 2
+    # Tabellens liste ERSTATTES. Et nyt gennemsyn med kun de nye stavemåder
+    # alene ville slette alle tidligere afklarede (09-12-2026) — derfor
+    # gemmes alle runder samlet. Samme stavemåde: den sidste fil vinder.
+    pr_stavemaade: dict[str, dict[str, str]] = {}
+    udeladt = 0
+    for sti in filer:
+        try:
+            raekker, ud_fil = sb.noegle_raekker(sb.laes_gennemsyn(sti))
+        except ValueError as e:
+            print(f"Intet gemt. {sti.name}: {e}", file=sys.stderr)
+            return 1
+        udeladt += ud_fil
+        for r in raekker:
+            pr_stavemaade[r["go_feltvaerdi"]] = r
+        print(f"  {sti.name}: {len(raekker)} afklarede stavemåder")
+    raekker = list(pr_stavemaade.values())
+    if len(filer) == 1:
+        print("OBS: kun én fil. Står tidligere runders stavemåder ikke i den, slettes de "
+              "fra tabellen. Angiv alle gennemgåede filer, hvis det ikke er meningen.")
+    db = Database(Settings.fra_environment().db)
+    try:
+        antal = vm.gem_i_db(db, raekker, ", ".join(f.name for f in filer)[:400],
+                            lister=[sb.LISTE])
+    finally:
+        db.luk()
+    personer = len({r["vaerdimulighed_external_key"] for r in raekker})
+    print(f"Gemt i map.vaerdilistemulighed (liste '{sb.LISTE}', erstattet): "
+          f"{antal} GO-stavemåder -> {personer} personer (AZ-identer).")
+    print(f"Udeladt (ikke afklaret til en AZ-ident -> MBU-systemkontoen): {udeladt}.")
+    return 0
+
+
+def _vaerdier_sagsbehandlere(args: argparse.Namespace) -> int:
+    """Persondata: kun ANTAL i terminalen. Navnene står kun i Excel-filen."""
+    from . import sagsbehandlere as sb
+
+    for sti in (args.fil, args.brugerliste, args.tidligere):
+        if sti is not None and not sti.exists():
+            print(f"Findes ikke: {sti}", file=sys.stderr)
+            return 2
+    mappe = (args.ud or args.fil.parent).resolve()
+    repo = SQL_MAPPE.parent.resolve()
+    if mappe == repo or repo in mappe.parents:
+        print(f"Gennemsynet indeholder navne og må ikke ligge i repoet ({repo}). "
+              f"Brug --ud til en mappe udenfor.", file=sys.stderr)
+        return 2
+    ud = mappe / "sagsbehandlere-gennemsyn.xlsx"
+    if args.tidligere and args.tidligere.resolve() == ud:
+        print(f"Det nye gennemsyn ville overskrive det tidligere ({ud}).\n"
+              f"Omdøb det tidligere først (fx til ...-runde1.xlsx), eller brug --ud.",
+              file=sys.stderr)
+        return 1
+    if ud.exists() and not args.overskriv:
+        print(f"{ud} findes allerede — måske med din gennemgang i. Intet er overskrevet.\n"
+              f"Brug --overskriv, eller --ud til en anden mappe.", file=sys.stderr)
+        return 1
+    try:
+        personer = sb.laes_brugerliste(args.brugerliste)
+        go = sb.laes_go_sagsbehandlere(args.fil)
+    except ValueError as e:
+        print(f"Intet skrevet. {e}", file=sys.stderr)
+        return 1
+    print(f"Brugerliste: {len(personer)} personer (AZ-identer), "
+          f"{sum(p.aktiv for p in personer.values())} aktive")
+    print(f"GO: {len(go)} forskellige sagsbehandler-værdier")
+    raekker = sb.saml(go, personer)
+    forsvundne: list[str] = []
+    if args.tidligere:
+        try:
+            forsvundne = sb.overfoer(raekker, args.tidligere)
+        except ValueError as e:
+            print(f"Intet skrevet. Det tidligere gennemsyn kunne ikke læses: {e}", file=sys.stderr)
+            return 1
+    sb.skriv(raekker, personer, ud)
+
+    status, grund = sb.opsummering(raekker)
+    print(f"\n  auto {status[sb.AUTO]}   forslag {status[sb.FORSLAG]}   afklar {status[sb.AFKLAR]}"
+          f"  (afklar kommer ikke i nøgletabellen -> MBU-systemkontoen, medmindre rettet_vaerdi er udfyldt)")
+    for g, n in grund.most_common():
+        print(f"  {n:>6}  {g}")
+    if args.tidligere:
+        from collections import Counter
+        o = Counter(r.overfoert for r in raekker)
+        print(f"\n  Overført: {o['overført'] + o['overført, forslag ændret']}, "
+              f"tidligere uafklaret: {o['tidligere uafklaret']}, NY: {o['ny']}"
+              + (f", forsvundet fra GO: {len(forsvundne)}" if forsvundne else ""))
+    print(f"\n  skrevet: {ud}")
+    print("\n'forslag' godkendes med x i 'godkendt'. 'afklar': skriv AZ-identen i "
+          "'rettet_vaerdi'. Resten kommer ikke i nøgletabellen og ender på MBU-systemkontoen.")
+    return 0
+
+
+def _vaerdier_saml(args: argparse.Namespace) -> int:
+    from collections import Counter
+
+    from . import vaerdier
+
+    if not args.fil.exists():
+        print(f"Findes ikke: {args.fil}", file=sys.stderr)
+        return 2
+    faner, sprunget_over = vaerdier.laes_xlsx(args.fil)
+    for fane in sprunget_over:
+        print(f"Springer fanen {fane} over: {vaerdier.UDELADTE_FANER[fane]}")
+    try:
+        resultat = vaerdier.saml(faner)
+    except ValueError as e:
+        print(f"Intet skrevet. {e}", file=sys.stderr)
+        return 1
+    sti = vaerdier.gennemsyn_sti(args.fil, args.ud)
+    if args.tidligere and not args.tidligere.exists():
+        print(f"Findes ikke: {args.tidligere}", file=sys.stderr)
+        return 2
+    if args.tidligere and args.tidligere.resolve() == sti.resolve():
+        print(f"Det nye gennemsyn ville overskrive det tidligere ({sti}) — dine afgørelser.\n"
+              f"Omdøb det tidligere først (fx til ...-gennemsyn-runde1.xlsx), eller brug --ud.",
+              file=sys.stderr)
+        return 1
+    if sti.exists() and not args.overskriv:
+        print(f"{sti} findes allerede — måske med din gennemgang i. Intet er overskrevet.\n"
+              f"Brug --overskriv, eller --ud til en anden mappe.", file=sys.stderr)
+        return 1
+
+    forsvundne: list[tuple[str, str]] = []
+    if args.tidligere:
+        try:
+            forsvundne = vaerdier.overfoer(resultat, args.tidligere)
+        except ValueError as e:
+            print(f"Intet skrevet. Det tidligere gennemsyn kunne ikke læses: {e}", file=sys.stderr)
+            return 1
+
+    print(f"{'liste':16}{'stavemåder':>11}{'værdier':>9}{'auto':>7}{'forslag':>9}{'afklar':>8}")
+    for liste, raekker in resultat.items():
+        status = Counter(r.status for r in raekker)
+        print(f"{liste:16}{len(raekker):>11}{len(vaerdier.vaerdiliste(raekker)):>9}"
+              f"{status['auto']:>7}{status['forslag']:>9}{status['afklar']:>8}")
+    print(f"  skrevet: {vaerdier.skriv(resultat, sti)}")
+    if args.tidligere:
+        alle = [r for rs in resultat.values() for r in rs]
+        o = Counter(r.overfoert for r in alle)
+        print(f"\nOverført fra {args.tidligere.name}:")
+        print(f"  {o[vaerdier.OVERFOERT]:>5}  overført - din afgørelse er kopieret ind")
+        print(f"  {o[vaerdier.OVERFOERT_AENDRET]:>5}  overført, forslag ændret - "
+              f"afgørelsen står i rettet_vaerdi")
+        print(f"  {o[vaerdier.TIDLIGERE_UAFKLARET]:>5}  tidligere uafklaret - stadig ikke afgjort")
+        print(f"  {o[vaerdier.NY]:>5}  NY - skal gennemgås (filtrér kolonnen 'overfoert' på 'ny')")
+        if forsvundne:
+            print(f"  {len(forsvundne):>5}  stod i det tidligere gennemsyn, men ikke i det nye "
+                  f"udtræk (ingen handling)")
+    print("\nÉn fane pr. liste. 'forslag' godkendes (ja/nej i 'godkendt'), "
+          "'afklar' kræver en beslutning. 'rettet_vaerdi' overskriver forslaget.")
     return 0
 
 
@@ -708,7 +1221,7 @@ def _db_nulstil(db: Database, args) -> int:
     if indlaeste:
         ud = args.ud or Path("rapporter/oprettede-foer-nulstilling.csv")
         ud.parent.mkdir(parents=True, exist_ok=True)
-        kolonner = ["objekt_type", "kilde_noegle", "sbsys_id", "boelge", "run_id",
+        kolonner = ["objekt_type", "kilde_noegle", "sbsys_id", "sbsys_nummer", "boelge", "run_id",
                     "opdateret"]
         with ud.open("w", encoding="utf-8-sig", newline="") as f:
             skriver = csv.DictWriter(f, fieldnames=kolonner, extrasaction="ignore",
@@ -723,9 +1236,11 @@ def _db_nulstil(db: Database, args) -> int:
     for tabel, antal in slettet.items():
         if antal:
             log.info("%-20s %8d slettet", tabel, antal)
-    log.info("Konverteringsdatabasen er nulstillet. Bølger og kodelister er bevaret.")
     if args.ogsaa_mapning:
+        log.info("Konverteringsdatabasen er nulstillet. Bølgerne er bevaret.")
         log.warning("Kodelisterne er også ryddet. Kør `konv mapping load` igen.")
+    else:
+        log.info("Konverteringsdatabasen er nulstillet. Bølger og kodelister er bevaret.")
     return 0
 
 
@@ -762,7 +1277,7 @@ def _oprettede(settings: Settings, args) -> int:
         return 0
 
     args.ud.parent.mkdir(parents=True, exist_ok=True)
-    kolonner = ["objekt_type", "kilde_noegle", "sbsys_id", "boelge", "run_id", "opdateret"]
+    kolonner = ["objekt_type", "kilde_noegle", "sbsys_id", "sbsys_nummer", "boelge", "run_id", "opdateret"]
     with args.ud.open("w", encoding="utf-8-sig", newline="") as f:
         skriver = csv.DictWriter(f, fieldnames=kolonner, extrasaction="ignore",
                                  delimiter=";")
@@ -792,7 +1307,7 @@ def _scan_filer(settings: Settings, args) -> int:
     opslag = FilOpslag(settings.filer)
     filter_sql, params = boelge_filter(valgt)
     opdateringer: list[tuple] = []
-    talt = {"ok": 0, "mangler": 0, "tom": 0, "for_stor": 0}
+    talt = {"ok": 0, "mangler": 0, "tvetydig": 0, "tom": 0, "for_stor": 0}
 
     # Sideopdelt, ikke streamet: vi skriver fil_status undervejs.
     for raekke in db.hent_i_sider(
@@ -803,7 +1318,7 @@ def _scan_filer(settings: Settings, args) -> int:
         graense=args.graense,
     ):
         r = opslag.undersoeg(
-            raekke["fil_relativ_sti"], raekke["fil_navn"],
+            raekke["fil_relativ_sti"],
             beregn_checksum=not args.uden_checksum,
         )
         talt[r.status] = talt.get(r.status, 0) + 1
@@ -814,15 +1329,34 @@ def _scan_filer(settings: Settings, args) -> int:
 
     _gem_filstatus(db, opdateringer)
     log.info("Filscan færdig: %s", talt)
-    return 0 if talt.get("mangler", 0) == 0 else 1
+    return 0 if talt.get("mangler", 0) == 0 and talt.get("tvetydig", 0) == 0 else 1
 
 
 def _gem_filstatus(db: Database, raekker: list[tuple]) -> None:
-    if raekker:
-        db.udfoer_mange(
-            "UPDATE stg.dokument SET fil_status = ?, fil_stoerrelse = ?, "
-            "fil_sha256 = ?, mime = ? WHERE kilde_noegle = ?",
-            raekker,
+    """Skriv scanningens resultat på dokumenterne — og kontrollér at det skete.
+
+    Kørt med fast_executemany matchede UPDATE'en ingenting: fil_status stod
+    NULL på alle dokumenter, mens loggen meldte "ok: 3, mangler: 1". Et
+    dokument uden fil blev derfor stående på arbejdslisten. Nu køres den én
+    række ad gangen, og antallet af ændrede rækker skal gå op.
+
+    COALESCE på checksummen: extract har allerede lagt KILDENS checksum
+    (Documents.SHACheckSum / DocumentSHA) i fil_sha256. Uden den blev den
+    overskrevet af vores egen — og med --uden-checksum af NULL. Se B13.
+    """
+    if not raekker:
+        return
+    beroert = db.udfoer_mange(
+        "UPDATE stg.dokument SET fil_status = ?, fil_stoerrelse = ?, "
+        "fil_sha256 = COALESCE(fil_sha256, ?), mime = ? WHERE kilde_noegle = ?",
+        raekker,
+    )
+    if beroert != len(raekker):
+        raise KonverteringsFejl(
+            f"Filscanningen skrev kun status på {beroert} af {len(raekker)} dokumenter. "
+            f"Resten står uændret i stg.dokument, og et dokument uden fil kan "
+            f"derfor komme med på arbejdslisten. Kør `konv filer scan` igen, og "
+            f"undersøg sagen hvis tallene stadig ikke går op."
         )
 
 
@@ -857,25 +1391,131 @@ def _boelge(settings: Settings, args) -> int:
     return 0
 
 
+# `konv load alle`: sag først — dokumenter og indsatser finder deres sag i
+# konv.id_map. Journalnotater er dokumenter (extract'et lægger dem i
+# stg.dokument), så notat-loaderen er ikke med.
+ALLE = "alle"
+ALLE_RAEKKEFOELGE = ("sag", "dokument", "indsats")
+
+
 def _load(settings: Settings, args) -> int:
+    if args.objekt_type != ALLE:
+        kode, _ = _load_en(settings, args, args.objekt_type)
+        return kode
+
+    if args.noegle:
+        # Én GO-sag hele vejen — præcis det et Automation Server-workitem kører.
+        return _load_sag_komplet(settings, args)
+    if getattr(settings, "dry_run", False):
+        # Dokumenternes og indsatsernes arbejdslister kræver at sagen er
+        # 'loaded' i konv.id_map, og en dry-run opretter ingen sag.
+        log.warning("DRY-RUN: dokumenter og indsatser vises KUN for sager der allerede er "
+                    "indlæst. For en ny sag: kør `konv load sag --live` først, og dry-run "
+                    "så dokument og indsats.")
+    koder: list[int] = []
+    resultater: list[tuple[str, str]] = []
+    for objekt_type in ALLE_RAEKKEFOELGE:
+        log.info("=== konv load alle: %s ===", objekt_type)
+        try:
+            kode, resultat = _load_en(settings, args, objekt_type)
+        except boelge.TomBoelge as e:
+            # En bølge uden fx indsatser (ELM) er ikke en fejl her: de andre
+            # objekttyper skal stadig køres.
+            log.info("%s: intet at indlæse — %s", objekt_type, str(e).splitlines()[0])
+            resultater.append((objekt_type, "intet at indlæse"))
+            continue
+        # Opsætningsfejl (login, vært, certifikat) slipper igennem som
+        # undtagelser og stopper hele kæden — de rammer alle tre ens.
+        koder.append(kode)
+        resultater.append((objekt_type, str(resultat) if resultat is not None else f"kode {kode}"))
+        if kode == 2:
+            break
+    log.info("=== konv load alle: samlet ===")
+    for objekt_type, tekst in resultater:
+        log.info("  %-9s %s", objekt_type, tekst)
+    return max(koder, default=0)
+
+
+def _load_sag_komplet(settings: Settings, args) -> int:
+    """`konv load alle --noegle <GO-sag>`: sagen, dens dokumenter og indsatser.
+
+    Returnerer 0 når sagen er færdig (alt indlæst eller bevidst udeladt),
+    1 når noget mangler, 2 ved fejl i opsætningen. I dry-run er intet
+    nogensinde færdigt, så der gives 0 når intet blev afvist.
+    """
+    db = Database(settings.db)
+    raekke = db.hent_en("SELECT boelge FROM stg.sag WHERE kilde_noegle = ?", args.noegle)
+    if raekke is None:
+        log.error("Sagen %s findes ikke i stg.sag. Er extract kørt (og med den rigtige "
+                  "--kilde)?", kort_noegle(args.noegle))
+        return 2
+    sagens_boelge = raekke.get("boelge")
+    if args.boelge and args.boelge != sagens_boelge:
+        log.error("Sagen hører til bølgen '%s', ikke '%s'.", sagens_boelge, args.boelge)
+        return 2
+
+    for objekt_type in ALLE_RAEKKEFOELGE:
+        _kontroller_maal(db, settings, objekt_type, sagens_boelge)
+    if settings.er_produktion and (antal_test := aktive_testvaerdier(db)):
+        log.error("%d aktive kodelisterækker kommer fra testmiljøet. Kør "
+                  "`konv mapping load` med KONV_MILJOE=prod først.", antal_test)
+        return 2
+
+    run_id = opret_run(
+        db, fase="load", miljoe=settings.miljoe, dry_run=settings.dry_run,
+        objekt_type=ALLE, kodeversion=settings.kodeversion,
+        boelge=sagens_boelge, maal=settings.sbsys.base_url,
+    )
+    kontekst = byg_kontekst(settings, run_id, sagens_boelge, args.vis_payload)
+    try:
+        res = SagsKoersel(kontekst).koer(args.noegle)
+        afslut_run(db, run_id, "ok", res.opsummering()[:1000])
+    except Exception as e:
+        afslut_run(db, run_id, "fejlet", str(e)[:1000])
+        raise
+    finally:
+        kontekst.klient.luk()
+
+    log.info("=== konv load alle --noegle: %s ===", res.opsummering())
+    if res.faerdig:
+        log.info("Sagen er FÆRDIG.")
+        return 0
+    if res.dry_run:
+        afvist = any(r.afvist or r.fejlet for r in res.trin.values())
+        if res.sag_status != "loaded":
+            log.warning("DRY-RUN: dokumenter og indsatser vises kun for en sag der allerede "
+                        "er indlæst. Kør med --live for at oprette sagen.")
+        return 1 if afvist else 0
+    log.warning("Sagen er IKKE færdig: %s. En genkørsel sender kun det der mangler.",
+                res.grund())
+    return 1
+
+
+def _load_en(settings: Settings, args, objekt_type: str) -> tuple[int, object]:
     db = Database(settings.db)
 
     # Valideres FØR kørslen starter. En stavefejl i bølgekoden ville ellers
     # give nul rækker, nul fejl og en fuldstændig grøn rapport.
     valgt = boelge.valider(db, args.boelge)
     if valgt and not args.noegle:
-        antal = boelge.kraev_arbejde(db, args.objekt_type, valgt)
-        log.info("Bølge %s: %d %s-objekter til indlæsning", valgt, antal, args.objekt_type)
+        antal = boelge.kraev_arbejde(db, objekt_type, valgt)
+        log.info("Bølge %s: %d %s-objekter til indlæsning", valgt, antal, objekt_type)
 
-    _kontroller_maal(db, settings, args.objekt_type, valgt)
+    _kontroller_maal(db, settings, objekt_type, valgt)
+
+    # Testmiljøets id'er og feltnavne må aldrig følge med ind i produktion.
+    if settings.er_produktion and (antal_test := aktive_testvaerdier(db)):
+        log.error("%d aktive kodelisterækker kommer fra testmiljøet. Kør "
+                  "`konv mapping load` med KONV_MILJOE=prod først.", antal_test)
+        return 2, None
 
     run_id = opret_run(
         db, fase="load", miljoe=settings.miljoe, dry_run=settings.dry_run,
-        objekt_type=args.objekt_type, kodeversion=settings.kodeversion,
+        objekt_type=objekt_type, kodeversion=settings.kodeversion,
         boelge=valgt, maal=settings.sbsys.base_url,
     )
     kontekst = byg_kontekst(settings, run_id, valgt, args.vis_payload)
-    loader = LOADERS[args.objekt_type](kontekst)
+    loader = LOADERS[objekt_type](kontekst)
     try:
         resultat = (
             loader.behandl_noegle(args.noegle) if args.noegle
@@ -883,7 +1523,7 @@ def _load(settings: Settings, args) -> int:
         )
         afslut_run(db, run_id, "ok", str(resultat))
         log.info("Kørsel %d færdig: %s", run_id, resultat)
-        return 0 if resultat.fejlet == 0 else 1
+        return (0 if resultat.fejlet == 0 else 1), resultat
     except Exception as e:
         afslut_run(db, run_id, "fejlet", str(e)[:1000])
         raise
@@ -908,6 +1548,11 @@ _OPSLAG = {
     "katalog": ("hent_katalog", ("paragrafId", "paragraf", "foranstaltningId",
                                  "foranstaltning", "tilbudId", "tilbud")),
     "tilbud": ("hent_tilbud", ("id", "navn", "tilbudType", "inaktiv", "inaktivDato")),
+    # SagsStatusDto. RequireComments viser hvilke statusser der kræver en
+    # kommentar ved skift — loaderen sender derfor altid en.
+    "statusser": ("hent_statusser", ("Id", "Navn", "SagsTilstand", "RequireComments", "Orden")),
+    # DokumentArtDto — kilden til mapping/dokumentkategori.csv.
+    "dokumentarter": ("hent_dokumentarter", ("Id", "Navn", "Uuid")),
 }
 
 # Lister der ligger i Børn og Unge-API'et og ikke i SBSYS selv.
@@ -1180,8 +1825,21 @@ def _kald(settings: Settings, args: argparse.Namespace) -> int:
         krop = json.loads(args.krop.read_text(encoding="utf-8-sig"))
 
     sbsys = replace(settings.sbsys, maks_forsoeg=1)
-    if args.base:
+    if args.bu:
+        if not sbsys.bu_base_url:
+            print("SBSYS_BU_BASE_URL er ikke sat i .env.", file=sys.stderr)
+            return 2
+        sbsys = replace(sbsys, base_url=sbsys.bu_base_url)
+    elif args.core or args.gateway:
+        navn, vaert = (("SBSYS_CORE_BASE_URL", sbsys.core_base_url) if args.core
+                       else ("SBSIP_GATEWAY_URL", sbsys.sbsip_gateway_url))
+        if not vaert:
+            print(f"{navn} er ikke sat i .env.", file=sys.stderr)
+            return 2
+        sbsys = replace(sbsys, base_url=vaert)
+    elif args.base:
         sbsys = replace(sbsys, base_url=args.base.rstrip("/"))
+    log.info("Kalder %s", sbsys.base_url)
     kontekst = byg_kontekst(replace(settings, sbsys=sbsys))
     try:
         svar = kontekst.klient.kald(
@@ -1200,12 +1858,22 @@ def _kald(settings: Settings, args: argparse.Namespace) -> int:
     legeme = svar.krop
     if isinstance(legeme, bytes):
         legeme = legeme.decode("utf-8", "replace")
-    if isinstance(legeme, (dict, list)):
-        print(json.dumps(legeme, indent=2, ensure_ascii=False)[:20000])
-    elif legeme:
-        print(str(legeme)[:20000])
+    tekst = (json.dumps(legeme, indent=2, ensure_ascii=False)
+             if isinstance(legeme, (dict, list)) else str(legeme or ""))
+
+    # Til en fil: hele svaret, i UTF-8. `> fil` i PowerShell klipper ved
+    # 20.000 tegn og ødelægger æøå (konsollens tegntabel) — 19-11-2026.
+    if args.ud:
+        args.ud.write_text(tekst, encoding="utf-8")
+        antal = f", {len(legeme)} elementer" if isinstance(legeme, list) else ""
+        print(f"Hele svaret ({len(tekst)} tegn{antal}) er skrevet til {args.ud}")
+        return 0
+
+    if len(tekst) > 20000:
+        print(tekst[:20000])
+        print(f"\n... klippet ved 20.000 af {len(tekst)} tegn. Brug --ud FIL for hele svaret.")
     else:
-        print("(tom krop)")
+        print(tekst or "(tom krop)")
     return 0
 
 
@@ -1356,6 +2024,185 @@ def _kontroller_maal(db: Database, settings: Settings, objekt_type: str,
             log.warning("%s", linje)
         return
     raise KonverteringsFejl(besked)
+
+
+def _kontroller(settings: Settings, args: argparse.Namespace) -> int:
+    """Alle id'er og navne mod SBSYS. Kun læsning — se kontroller.py."""
+    from . import kontroller as ko
+
+    if getattr(args, "sagsbehandlere", None):
+        sti = args.sagsbehandlere.resolve()
+        repo = SQL_MAPPE.parent.resolve()
+        if repo in sti.parents:
+            print(f"Filen indeholder navne og må ikke ligge i repoet ({repo}). "
+                  f"Angiv en sti udenfor, fx i OneDrive.", file=sys.stderr)
+            return 2
+    kontekst = byg_kontekst(settings)
+    if getattr(args, "sagsbehandlere", None):
+        try:
+            return _kontroller_sagsbehandlere(kontekst, args.sagsbehandlere.resolve(),
+                                              getattr(args, "brugerliste", None))
+        finally:
+            kontekst.klient.luk()
+    if args.daekning:
+        try:
+            return _kontroller_daekning(kontekst)
+        finally:
+            kontekst.klient.luk()
+    if args.forslag:
+        try:
+            return _kontroller_forslag(ko.Kontrol(kontekst))
+        finally:
+            kontekst.klient.luk()
+    try:
+        raekker = ko.Kontrol(kontekst).alt(MAPPING_MAPPE, brugere=args.brugere)
+    finally:
+        kontekst.klient.luk()
+    ud = ko.skriv(raekker, args.ud)
+    statusser = [ko.FEJL, ko.MANGLER, ko.AFVIGER, ko.INFO, ko.OK]
+    print(f"\n{'område':20}" + "".join(f"{s:>9}" for s in statusser))
+    for omraade, c in ko.opsummering(raekker).items():
+        print(f"{omraade:20}" + "".join(f"{c.get(s, 0):>9}" for s in statusser))
+    problemer = sum(1 for r in raekker if r.status in (ko.FEJL, ko.MANGLER, ko.AFVIGER))
+    print(f"\n{problemer} problemer. Hele rapporten (problemer øverst): {ud}")
+    if not args.brugere:
+        print("Brugerne er ikke tjekket. Tilføj --brugere (tager et par minutter).")
+    return 1 if problemer else 0
+
+
+def _kontroller_sagsbehandlere(kontekst, sti: Path,  # noqa: ANN001
+                               brugerliste: Path | None = None) -> int:
+    """Kun ANTAL i terminalen — navnene står kun i filen uden for repoet."""
+    from . import sagsbehandlerdaekning as sd
+
+    personer = None
+    if brugerliste is not None:
+        from . import sagsbehandlere as sb
+        if not brugerliste.exists():
+            print(f"Findes ikke: {brugerliste}", file=sys.stderr)
+            return 2
+        personer = sb.laes_brugerliste(brugerliste)
+    fund = sd.koer(kontekst)
+    if personer is not None:
+        sd.marker_aktive(fund, personer)
+    sd.skriv(fund, sti)
+    paa_lister = {
+        liste: {str(r["az"]).strip().casefold() for r in kontekst.db.hent_alle(
+            "SELECT DISTINCT vaerdimulighed_external_key AS az FROM map.vaerdilistemulighed "
+            "WHERE liste = ?", liste) if r.get("az")}
+        for liste in ("systembruger", "sagsbehandler")}
+    person_raekker = sd.personer(fund, personer, paa_lister["systembruger"],
+                                 paa_lister["sagsbehandler"])
+    person_sti = sti.parent / "personer-gennemsyn.xlsx"
+    if person_sti.exists():
+        # Den kan rumme en gennemgang (x i godkendt) — overskrives aldrig.
+        person_sti = person_sti.with_name("personer-gennemsyn-ny.xlsx")
+    sd.skriv_personer(person_raekker, person_sti)
+    tekster = {
+        sd.AZ_I_VAERDIEN: "koblet: AZ i GO-værdien",
+        sd.NOEGLETABEL: "koblet: via nøgletabellen",
+        sd.AZ_UKENDT: "AZ kendt, men ikke i SBSYS",
+        sd.UKENDT: "ukendt stavemåde",
+    }
+    for kilde, enhed, reserve in ((sd.SAG, "sager", "MBU-systemkontoen"),
+                                  (sd.INDSATS, "indsatser", "tomt felt")):
+        print(f"\n{kilde.upper():34}{'værdier':>9}{enhed:>11}{'på åbne':>10}{'på lukkede':>12}")
+        for kat, (vaerdier, antal, aabne, lukkede) in sd.opsummering(fund)[kilde].items():
+            note = f"  -> {reserve}" if kat not in sd.KOBLET else ""
+            print(f"  {tekster[kat]:32}{vaerdier:>9}{antal:>11}{aabne:>10}{lukkede:>12}{note}")
+    print("(åbne = Active/Åben i GO, lukkede = Closed/Lukket; indsatser efter deres sags status. "
+          "Resten er fx Draft.)")
+    if personer is not None:
+        print("\n'AZ kendt, men ikke i SBSYS' efter LIS' brugerliste:")
+        print(f"  {'':34}{'personer':>9}{'i alt':>9}{'på åbne':>10}")
+        for kilde, enhed in ((sd.SAG, "sager"), (sd.INDSATS, "indsatser")):
+            for lis, (pers, antal, aabne) in sd.aktive_opsummering(fund)[kilde].items():
+                print(f"  {enhed + ': ' + lis:34}{pers:>9}{antal:>9}{aabne:>10}")
+    print(f"\nDe ikke-koblede (navne): {sti}")
+    print("Fanen 'Sagsbehandler' kan gives direkte til `konv vaerdier sagsbehandlere`.")
+    print(f"\nPersoner der mangler som bruger og/eller i indsatslisten: {len(person_raekker)} "
+          f"(heraf aktive: {sum(p.lis == sd.AKTIV for p in person_raekker)})")
+    print(f"  gennemsyn: {person_sti}")
+    print("  x i 'godkendt' = opret. Gem bagefter med sagsbehandlere-gem (indsatslisten) og "
+          "systembrugere (brugere), sammen med de tidligere filer.")
+    return 0
+
+
+def _kontroller_daekning(kontekst) -> int:  # noqa: ANN001
+    from . import daekning as dk
+
+    fund = dk.koer(kontekst)
+    ud = dk.skriv(fund, Path("rapporter/daekning-prod.csv"))
+    problemer = dk.opsummering(fund)
+    print(f"\n{'foranstaltningstype':32}{'kolonne':34}{'tomme':>7}{'indsatser':>11}"
+          f"{'af værdier':>12}")
+    for t, kol, tomme, indsatser, i_alt in problemer:
+        print(f"{t[:31]:32}{(kol or '-')[:33]:34}{tomme:>7}{indsatser:>11}{i_alt:>12}")
+    print(f"\n{len(fund)} forskellige værdier tjekket; {len(problemer)} kolonner har værdier "
+          f"der bliver tomme. De værdier: {ud}")
+    return 1 if problemer else 0
+
+
+def _kontroller_forslag(kontrol) -> int:  # noqa: ANN001
+    import csv as csv_modul
+    from collections import Counter
+
+    from . import kontroller as ko
+
+    forslagene, lister = ko.forslag(kontrol, MAPPING_MAPPE)
+    talt = ko.skriv_forslag(forslagene, MAPPING_MAPPE)
+    ud = Path("rapporter/forslag-prod.csv")
+    ud.parent.mkdir(parents=True, exist_ok=True)
+    with ud.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv_modul.writer(f, delimiter=";")
+        w.writerow(["fil", "go_vaerdi", "gammelt_id", "nyt_id", "navn", "status",
+                    "bemaerkning"])
+        orden = {ko.IKKE_FUNDET: 0, ko.TVETYDIG: 1, ko.AENDRET: 2, ko.UAENDRET: 3}
+        for x in sorted([*forslagene, *lister.values()],
+                        key=lambda x: (orden.get(x.status, 9), x.fil, x.go_vaerdi)):
+            w.writerow([x.fil, x.go_vaerdi, x.gammel, x.ny, x.navn, x.status, x.bemaerkning])
+
+    print(f"\n{'fil':32}{'aendret':>9}{'uaendret':>10}{'ikke_fundet':>13}{'tvetydig':>10}")
+    pr_fil: dict[str, Counter] = {}
+    for x in forslagene:
+        pr_fil.setdefault(x.fil, Counter())[x.status] += 1
+    for fil, c in pr_fil.items():
+        print(f"{fil:32}{c[ko.AENDRET]:>9}{c[ko.UAENDRET]:>10}{c[ko.IKKE_FUNDET]:>13}"
+              f"{c[ko.TVETYDIG]:>10}")
+    print("\nVærdilisternes id'er (SBSYS_LISTE_ID i vaerdimapning.py - rettes i koden):")
+    for x in lister.values():
+        print(f"  {x.go_vaerdi:15} {x.gammel:>5} -> {x.ny:<5} {x.status:12} ({x.navn})")
+    print(f"\nSkrevet i mapping/: {sum(talt.values())} rækker i {len(talt)} filer. "
+          f"Gennemse med: git diff mapping/")
+    print(f"Alle forslag, uløste øverst: {ud}")
+    return 0
+
+
+def _personer_sikr(settings: Settings, args: argparse.Namespace) -> int:
+    """Tæl bølgens børn: findes de i SBSYS? Kun læsning — se personer.py."""
+    from . import personer
+
+    if not settings.dry_run:
+        log.error("Oprettelse af manglende børn via SBSIP er ikke bygget endnu. "
+                  "Kør uden --live; så tælles der kun.")
+        return 2
+    db = Database(settings.db)
+    valgt = boelge.valider(db, args.boelge)
+    kontekst = byg_kontekst(settings, None, valgt)
+    try:
+        talt = personer.tjek(kontekst, args.graense)
+    finally:
+        kontekst.klient.luk()
+    print(f"\nBølge {valgt}" + (f" (højst {args.graense} børn)" if args.graense else ""))
+    for navn, tekst in (("sager", "sager gennemgået"),
+                        ("elm_sprunget_over", "ELM (opretter ingen)"),
+                        ("udeladt", "bevidst udeladt (ignorer)"),
+                        ("uden_cpr", "uden CPR på sagen"),
+                        ("boern", "forskellige børn"),
+                        (personer.FUNDET, "  findes i SBSYS"),
+                        (personer.MANGLER, "  mangler i SBSYS")):
+        print(f"  {tekst:28}{talt.get(navn, 0):>8}")
+    return 0
 
 
 def _selvtest(settings: Settings) -> int:

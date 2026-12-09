@@ -15,4 +15,5 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent / "src"))
 from automation.main import main  # noqa: E402
 
 if __name__ == "__main__":
-    main()
+    # Returkoden når Automation Server: 0 = ok, 1 = noget mangler, 2 = opsætning.
+    sys.exit(main())
