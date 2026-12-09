@@ -223,7 +223,12 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
     faerdige = ufaerdige = 0
 
     try:
+        nr = 0
         for item in workqueue:
+            nr += 1
+            # Klare skel i ATH-loggen, uden sags-id'er: linjerne knyttes til
+            # workitemet, og dets reference siger hvilken sag det er (09-12-2026).
+            log.info("===== Workitem %d: start =====", nr)
             with item:
                 sag_noegle = item.data.get("sag_noegle")
                 if not sag_noegle:
@@ -250,7 +255,11 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
                 else:
                     faerdige += 1
                     item.complete(tekst)
+                log.info("===== Workitem %d: slut — %s =====", nr,
+                         "afventer bruger" if handling == AFVENTER_BRUGER else "complete")
 
+        log.info("Session slut: %d workitems, %d complete, %d afventer bruger",
+                 nr, faerdige, ufaerdige)
         afslut_run(db, run_id, "ok", f"færdige={faerdige} ufærdige={ufaerdige}")
     except Exception as e:
         afslut_run(db, run_id, "fejlet", str(e)[:1000])

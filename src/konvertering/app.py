@@ -48,6 +48,26 @@ def _som_tuple(args: Any) -> tuple:
     return args if isinstance(args, tuple) else (args,)
 
 
+# Det der sendes som egne linjer til Automation Server (09-12-2026). Resten
+# (fx én linje pr. oprettet dokument) bliver i stdout: ved ELM er det
+# hundredtusinder, og hver linje er et HTTP-kald til serveren.
+ATS_LOGGERE = frozenset({"automation.main", "konvertering.sagskoersel"})
+
+
+class AtsUdvalg(logging.Filter):
+    """Til Automation Server: kørslens egne linjer, én opsummering pr. sag,
+    SBSIP-oprettelser og ALLE advarsler og fejl."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno >= logging.WARNING or record.name in ATS_LOGGERE:
+            return True
+        return record.name == "konvertering.loaders.sag" and "SBSIP" in str(record.msg)
+
+
+def _er_ats_handler(h: logging.Handler) -> bool:
+    return type(h).__name__ == "AutomationServerLoggingHandler"
+
+
 def opsaet_logging(settings: Settings) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(
@@ -56,7 +76,17 @@ def opsaet_logging(settings: Settings) -> None:
     if settings.maskér_persondata:
         handler.addFilter(MaskerendeFilter())
     rod = logging.getLogger()
-    rod.handlers = [handler]
+    # Automation Server-klienten sætter sin egen handler på ved opstart; den
+    # giver hver linje sin egen række i ATH og knytter den til workitemet.
+    # Før 09-12-2026 blev den fjernet her, så alt endte som én klump stdout.
+    ats = [h for h in rod.handlers if _er_ats_handler(h)]
+    for h in ats:
+        if settings.maskér_persondata and not any(
+                isinstance(f, MaskerendeFilter) for f in h.filters):
+            h.addFilter(MaskerendeFilter())
+        if not any(isinstance(f, AtsUdvalg) for f in h.filters):
+            h.addFilter(AtsUdvalg())
+    rod.handlers = [handler, *ats]
     rod.setLevel(settings.log_niveau.upper())
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)

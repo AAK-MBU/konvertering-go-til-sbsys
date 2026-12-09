@@ -24,7 +24,6 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from .hashing import kort_noegle
 from .loaders import LOADERS, Kontekst, Loader, Resultat
 from .models import Objekttype
 
@@ -59,6 +58,7 @@ class SagsResultat:
     ikke_fundet: bool = False      # ingen række i stg.sag
     skjulte_dokumenter: int = 0
     sbsys_id: str | None = None    # sagens id i SBSYS, når den er indlæst
+    sbsys_nummer: str | None = None  # sagsnummeret i SBSYS (fx 17.03.20-G01-1-26)
 
     @property
     def allerede_konverteret(self) -> bool:
@@ -105,8 +105,7 @@ class SagsResultat:
         return "; ".join(dele)
 
     def allerede_tekst(self) -> str:
-        return ("ALLEREDE KONVERTERET - intet sendt"
-                + (f" (SBSYS-sag {self.sbsys_id})" if self.sbsys_id else ""))
+        return "ALLEREDE KONVERTERET - intet sendt"
 
     def opsummering(self) -> str:
         """Kort status til workitemet: "sag ok, dokument 38/40, indsats 5/5"."""
@@ -140,7 +139,6 @@ class SagsKoersel:
 
     def koer(self, sag_noegle: str) -> SagsResultat:
         res = SagsResultat(sag_noegle=sag_noegle, dry_run=bool(self.k.settings.dry_run))
-        ref = kort_noegle(sag_noegle)
 
         # 1) Sagen. Opsætningsfejl (login, vært, certifikat) slipper igennem
         #    som undtagelser og skal stoppe hele workeren.
@@ -148,20 +146,21 @@ class SagsKoersel:
         res.trin["sag"] = r_sag
         if r_sag.behandlet == 0:
             res.ikke_fundet = True
-            log.warning("sag %s: ingen række i stg.sag", ref)
+            log.warning("Sag: ingen række i stg.sag")
             return res
         if r_sag.udeladt:
             res.udeladt = True
-            log.info("sag %s: bevidst udeladt — dokumenter og indsatser følger med", ref)
+            log.info("Sag: bevidst udeladt — dokumenter og indsatser følger med")
             return res
 
         post = self.k.idmap.hent(Objekttype.SAG, sag_noegle)
         res.sag_status = post.status if post else None
         res.sbsys_id = getattr(post, "sbsys_id", None) if post else None
+        res.sbsys_nummer = getattr(post, "sbsys_nummer", None) if post else None
         if res.sag_status != "loaded":
             if res.dry_run:
-                log.info("sag %s: DRY-RUN — dokumenter og indsatser kan først vises, når "
-                         "sagen er indlæst", ref)
+                log.info("Sag: DRY-RUN — dokumenter og indsatser kan først vises, når "
+                         "sagen er indlæst")
             return res
 
         # 2+3) Dokumenter og indsatser — kun dem der mangler.
@@ -172,9 +171,9 @@ class SagsKoersel:
         res.skjulte_dokumenter = int((raekke or {}).get("antal") or 0)
 
         if res.allerede_konverteret:
-            log.info("sag %s: %s", ref, res.allerede_tekst())
+            log.info("Sag: %s", res.allerede_tekst())
         else:
-            log.info("sag %s: %s%s", ref, res.opsummering(),
+            log.info("Sag: %s%s", res.opsummering(),
                      " — FÆRDIG" if res.faerdig else f" — IKKE færdig: {res.grund()}")
         return res
 
