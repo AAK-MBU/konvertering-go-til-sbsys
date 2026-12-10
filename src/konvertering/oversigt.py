@@ -27,34 +27,68 @@ REGLER = {
 KOLONNER = ["GO-sagsnummer", "Sagstype", "SBSYS-sagsnummer", "SBSYS-sags-id", "Bølge",
             "Dokumenter", "Indsatser", "Bemærkninger", "Konverteret"]
 
+# Alt hentes fra konv.id_map (det konverterede) og GOStaging (kilden), IKKE
+# fra stg: stg genopbygges ved hver extract og rummer måske kun et udvalg, og
+# så manglede sagstype og antal for sager konverteret ved en tidligere extract
+# (set 10-12-2026).
 _SAGER = """
-SELECT m.kilde_noegle, s.sagstype_go, m.sbsys_nummer, m.sbsys_id, m.boelge,
+SELECT m.kilde_noegle, c.Sagsprofil AS sagstype_go, m.sbsys_nummer, m.sbsys_id, m.boelge,
        CONVERT(DATETIME2(0), m.opdateret AT TIME ZONE 'UTC'
                              AT TIME ZONE 'Romance Standard Time') AS konverteret
 FROM   konv.id_map m
-LEFT   JOIN stg.sag s ON s.kilde_noegle = m.kilde_noegle
+LEFT   JOIN GOStaging.dbo.Cases c ON c.GOSagsID COLLATE DATABASE_DEFAULT = m.kilde_noegle
 WHERE  m.objekt_type = 'sag' AND m.status = 'loaded'
 """
 
-# Dokumenter og indsatser pr. sag findes via stg — id_map kender ikke sagen.
-_INDHOLD = """
+# Sagen til hvert indlæst objekt: indsatsens nøgle starter med sagens
+# ("<GOSagsID>|..."), dokumentets er GO's DokumentID ("JN:<id>" for
+# journalnotater) og slås op i GOStaging.
+_OBJEKT_SAG = """
+SELECT m.objekt_type, m.kilde_noegle, m.status,
+       CASE m.objekt_type
+         WHEN 'indsats' THEN LEFT(m.kilde_noegle, CHARINDEX('|', m.kilde_noegle + '|') - 1)
+         WHEN 'dokument' THEN COALESCE(d.SagsId COLLATE DATABASE_DEFAULT,
+                                       n.SagsId COLLATE DATABASE_DEFAULT)
+       END AS sag_noegle
+FROM   konv.id_map m
+LEFT   JOIN GOStaging.dbo.Documents d
+       ON m.objekt_type = 'dokument'
+      AND CONVERT(VARCHAR(200), d.DokumentID) COLLATE DATABASE_DEFAULT = m.kilde_noegle
+LEFT   JOIN GOStaging.dbo.JournalNotes n
+       ON m.objekt_type = 'dokument'
+      AND 'JN:' + CONVERT(VARCHAR(196), n.DokumentID) COLLATE DATABASE_DEFAULT = m.kilde_noegle
+WHERE  m.objekt_type IN ('dokument', 'indsats')
+"""
+
+_INDHOLD = f"""
 SELECT x.sag_noegle, x.objekt_type, COUNT(*) AS antal
-FROM (SELECT d.sag_noegle, 'dokument' AS objekt_type, d.kilde_noegle FROM stg.dokument d
-      UNION ALL
-      SELECT i.sag_noegle, 'indsats', i.kilde_noegle FROM stg.indsats i) x
-JOIN konv.id_map m ON m.objekt_type = x.objekt_type AND m.kilde_noegle = x.kilde_noegle
-                  AND m.status = 'loaded'
+FROM ({_OBJEKT_SAG}) x
+WHERE x.status = 'loaded' AND x.sag_noegle IS NOT NULL
 GROUP BY x.sag_noegle, x.objekt_type
 """
 
 _BEMAERKNINGER = """
-SELECT COALESCE(d.sag_noegle, i.sag_noegle, a.kilde_noegle) AS sag_noegle,
+SELECT COALESCE(
+         CASE a.objekt_type
+           WHEN 'indsats' THEN LEFT(a.kilde_noegle, CHARINDEX('|', a.kilde_noegle + '|') - 1)
+           WHEN 'dokument' THEN COALESCE(d.SagsId COLLATE DATABASE_DEFAULT,
+                                         n.SagsId COLLATE DATABASE_DEFAULT)
+         END, a.kilde_noegle) AS sag_noegle,
        -- Pr. objekt, ikke pr. række: en genkørsel skriver samme advarsel igen.
        a.regel, COUNT(DISTINCT a.objekt_type + ':' + a.kilde_noegle) AS antal
 FROM   konv.afvist a
-LEFT   JOIN stg.dokument d ON a.objekt_type = 'dokument' AND d.kilde_noegle = a.kilde_noegle
-LEFT   JOIN stg.indsats  i ON a.objekt_type = 'indsats'  AND i.kilde_noegle = a.kilde_noegle
-GROUP  BY COALESCE(d.sag_noegle, i.sag_noegle, a.kilde_noegle), a.regel
+LEFT   JOIN GOStaging.dbo.Documents d
+       ON a.objekt_type = 'dokument'
+      AND CONVERT(VARCHAR(200), d.DokumentID) COLLATE DATABASE_DEFAULT = a.kilde_noegle
+LEFT   JOIN GOStaging.dbo.JournalNotes n
+       ON a.objekt_type = 'dokument'
+      AND 'JN:' + CONVERT(VARCHAR(196), n.DokumentID) COLLATE DATABASE_DEFAULT = a.kilde_noegle
+GROUP  BY COALESCE(
+         CASE a.objekt_type
+           WHEN 'indsats' THEN LEFT(a.kilde_noegle, CHARINDEX('|', a.kilde_noegle + '|') - 1)
+           WHEN 'dokument' THEN COALESCE(d.SagsId COLLATE DATABASE_DEFAULT,
+                                         n.SagsId COLLATE DATABASE_DEFAULT)
+         END, a.kilde_noegle), a.regel
 """
 
 

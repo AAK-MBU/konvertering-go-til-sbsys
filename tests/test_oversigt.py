@@ -13,11 +13,11 @@ def _db(sager, indhold, noter):
 
     def hent_alle(sql, *p):
         kald.append((sql, p))
-        if "FROM   konv.id_map m" in sql:
+        if "Sagsprofil" in sql:
             return sager
-        if "UNION ALL" in sql:
-            return indhold
-        return noter
+        if "konv.afvist" in sql:
+            return noter
+        return indhold
     return SimpleNamespace(hent_alle=hent_alle), kald
 
 
@@ -54,3 +54,11 @@ def test_filen_har_ingen_persondata_kolonner(tmp_path):
     hoved = [c.value for c in openpyxl.load_workbook(sti).active[1]]
     assert hoved == oversigt.KOLONNER
     assert not any(k in " ".join(hoved).lower() for k in ("cpr", "navn", "titel"))
+
+
+def test_oversigten_afhaenger_ikke_af_stg():
+    """10-12-2026: en sag konverteret ved en tidligere extract manglede sagstype,
+    fordi oversigten læste stg.sag. Nu: konv.id_map + GOStaging."""
+    for sql in (oversigt._SAGER, oversigt._INDHOLD, oversigt._BEMAERKNINGER):
+        assert "stg." not in sql
+        assert "konv." in sql
