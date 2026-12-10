@@ -15,6 +15,7 @@ dependencies = [
     # derfor stå her og ikke kun under [automation]. Markøren holder `uv sync`
     # i gang på Python 3.11/3.12, hvor klienten ikke kan installeres.
     "automation-server-client @ git+https://github.com/odense-rpa/automation-server-client.git ; python_version >= '3.13'",
+    "office365-rest-python-client>=3.3.1",
 ]
 
 [project.optional-dependencies]

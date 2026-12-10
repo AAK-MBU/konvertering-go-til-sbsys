@@ -19,6 +19,7 @@ worker kører. Se src/konvertering/sagskoersel.py.
     Proces "Konv – PPR (fyld)"   parametre:  --boelge ppr --queue
     Proces "Konv – PPR"          parametre:  --boelge ppr --process [--live]
     Én sag i køen (test)         parametre:  --queue --noegle PPR-2022-001817-004
+    Oversigt til SharePoint      parametre:  --finalize (alene eller sidst på de andre)
 
 Uden --live gælder KONV_DRY_RUN fra workerens .env (sæt den til 1).
 
@@ -281,19 +282,23 @@ def main() -> int:
     p.add_argument("--noegle", default=None, metavar="GOSAGSID",
                    help="Kun med --queue: læg kun denne ene GO-sag i køen. Sagen skal stå "
                         "i stg.sag")
+    p.add_argument("--finalize", action="store_true",
+                   help="Til sidst: læg en oversigt over alle konverterede sager (Excel) i "
+                        "SharePoint (MBURPA / Konvertering GO - SBSYS). Kan stå alene eller "
+                        "sammen med --queue/--process og køres altid som det sidste")
     p.add_argument("--live", action="store_true",
                    help="Send rigtigt til SBSYS. Uden flaget gælder KONV_DRY_RUN (standard 1)")
     args, ukendte = p.parse_known_args()
     # Hver kørsel skal sige om den fylder eller tømmer køen (09-12-2026): der
     # køres ingen kode uden at man ved hvilken af delene.
-    if not (args.queue or args.process):
-        p.error("angiv --queue og/eller --process")
+    if not (args.queue or args.process or args.finalize):
+        p.error("angiv --queue, --process og/eller --finalize")
     if args.noegle and not args.queue:
         p.error("--noegle bruges kun med --queue: --queue --noegle <GOSagsID>, og derefter "
                 "--process som altid")
     if args.noegle and args.process:
         p.error("--noegle bruges kun med --queue. --process tømmer altid hele køen")
-    if not (args.boelge or args.noegle):
+    if (args.queue or args.process) and not (args.boelge or args.noegle):
         p.error("--queue/--process kræver --boelge (eller --queue --noegle <GOSagsID>)")
     if ukendte:
         # En stavefejl på triggeren (fx "--Live") må ikke ignoreres lydløst.
@@ -313,18 +318,42 @@ def main() -> int:
     opsaet_logging(settings)
     tilstand = "DRY-RUN — intet sendes til SBSYS" if settings.dry_run else "LIVE — sendes til SBSYS"
 
-    if args.noegle:
-        log.info("Én sag i køen (%s)", args.noegle)
-        asyncio.run(populate_one(ats.workqueue(), settings, args.noegle.strip()))
-        return 0
-
-    log.info("Bølge %s: %s", args.boelge, tilstand)
-    workqueue = ats.workqueue()
-    if args.queue:
-        asyncio.run(populate_queue(workqueue, settings, args.boelge))
-    if args.process:
-        asyncio.run(process_workqueue(workqueue, settings, args.boelge))
+    try:
+        if args.noegle:
+            log.info("Én sag i køen (%s)", args.noegle)
+            asyncio.run(populate_one(ats.workqueue(), settings, args.noegle.strip()))
+        elif args.queue or args.process:
+            log.info("Bølge %s: %s", args.boelge, tilstand)
+            workqueue = ats.workqueue()
+            if args.queue:
+                asyncio.run(populate_queue(workqueue, settings, args.boelge))
+            if args.process:
+                asyncio.run(process_workqueue(workqueue, settings, args.boelge))
+    finally:
+        # Altid det sidste — også hvis køen eller behandlingen fejlede: så
+        # viser oversigten hvad der faktisk nåede at blive konverteret.
+        if args.finalize:
+            finalize(settings)
     return 0
+
+
+def finalize(settings: Settings) -> None:
+    """``--finalize``: oversigten over ALLE konverterede sager i SharePoint
+    (overskriver). Ingen persondata — se konvertering.oversigt."""
+    from konvertering import oversigt, sharepoint
+
+    db = Database(settings.db)
+    try:
+        raekker = oversigt.hent(db)
+    finally:
+        db.luk()
+    try:
+        sti = sharepoint.upload(oversigt.som_bytes(raekker))
+    except Exception as e:  # noqa: BLE001 — en fejlet upload må ikke skjule kørslens resultat
+        log.error("Oversigten kunne ikke lægges i SharePoint: %s", e)
+        return
+    log.info("Finalize: oversigt over %d konverterede sager lagt i SharePoint (%s)",
+             len(raekker), sti)
 
 
 if __name__ == "__main__":

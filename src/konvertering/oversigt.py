@@ -99,6 +99,21 @@ def bemaerkninger(regler: Counter) -> str:
 
 
 def skriv(raekker: list[dict[str, Any]], sti: Path) -> Path:
+    sti.parent.mkdir(parents=True, exist_ok=True)
+    _bog(raekker).save(sti)
+    return sti
+
+
+def som_bytes(raekker: list[dict[str, Any]]) -> bytes:
+    """Excel-filen i hukommelsen — til upload (konv --finalize, 10-12-2026)."""
+    from io import BytesIO
+
+    buf = BytesIO()
+    _bog(raekker).save(buf)
+    return buf.getvalue()
+
+
+def _bog(raekker: list[dict[str, Any]]) -> Any:
     import openpyxl
     from openpyxl.styles import Font
 
@@ -114,6 +129,4 @@ def skriv(raekker: list[dict[str, Any]], sti: Path) -> Path:
         ark.column_dimensions[bogstav].width = bredde
     ark.freeze_panes = "A2"
     ark.auto_filter.ref = ark.dimensions
-    sti.parent.mkdir(parents=True, exist_ok=True)
-    bog.save(sti)
-    return sti
+    return bog
