@@ -16,6 +16,9 @@
 
   TEST_ABA_SAGS_ID (én sag) virker stadig; begge kan bruges paa én gang.
 
+  Hele sagstyper (10-12-2026): UDVALG_SAGSPROFILER=ABA tager ALLE PPR-sager
+  af den type. Kommasepareret for flere.
+
   Med: sagerne, deres kontakter (parter), foranstaltningsdata, dokumenter
        (inkl. kladder), deres checksummer, journalnotater og workflows.
 
@@ -45,6 +48,23 @@ SELECT DISTINCT id = CAST(LTRIM(RTRIM(value)) AS NVARCHAR(36)) COLLATE DATABASE_
 INTO   udvalg.Ider
 FROM   STRING_SPLIT(N'$(TEST_SAGS_IDER|)' + N',' + N'$(TEST_ABA_SAGS_ID|)', N',')
 WHERE  LTRIM(RTRIM(value)) <> N'';
+
+/* ELLER hele sagstyper (10-12-2026): konverteringen tages én PPR-sagstype ad
+   gangen. UDVALG_SAGSPROFILER i .env, kommasepareret, fx
+
+      UDVALG_SAGSPROFILER=ABA
+
+   tager ALLE PPR-sager med den Sagsprofil (Cases.Sagsprofil). Kan kombineres
+   med TEST_SAGS_IDER. */
+INSERT INTO udvalg.Ider (id)
+SELECT DISTINCT CAST(c.GOSagsID AS NVARCHAR(36)) COLLATE DATABASE_DEFAULT
+FROM   GOStaging.dbo.Cases AS c
+WHERE  c.Organisering = N'PPR'
+  AND  c.Sagsprofil COLLATE DATABASE_DEFAULT IN (
+           SELECT LTRIM(RTRIM(value)) COLLATE DATABASE_DEFAULT
+           FROM   STRING_SPLIT(N'$(UDVALG_SAGSPROFILER|)', N',')
+           WHERE  LTRIM(RTRIM(value)) <> N'')
+  AND  CAST(c.GOSagsID AS NVARCHAR(36)) COLLATE DATABASE_DEFAULT NOT IN (SELECT id FROM udvalg.Ider);
 
 /* Sagerne og det der haenger paa dem */
 SELECT * INTO udvalg.Cases
@@ -87,7 +107,7 @@ IF (SELECT COUNT(*) FROM udvalg.Ider) = 0
 BEGIN
     DECLARE @n INT = (SELECT COUNT(*) FROM udvalg.Ider),
             @f INT = (SELECT COUNT(*) FROM udvalg.Cases);
-    RAISERROR('udvalg: %d sagsnumre i .env, %d sager fundet. Tjek TEST_SAGS_IDER / TEST_ABA_SAGS_ID.',
+    RAISERROR('udvalg: %d sagsnumre, %d sager fundet. Tjek TEST_SAGS_IDER / TEST_ABA_SAGS_ID / UDVALG_SAGSPROFILER.',
               16, 1, @n, @f);
     DROP TABLE udvalg.Cases;   -- saa extract heller ikke kan koere videre paa dem
     SET NOEXEC ON;

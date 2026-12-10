@@ -432,7 +432,7 @@ def test_udvalg_scriptet_laeser_sagen_fra_env_og_kopierer_alle_syv_tabeller():
     # (DocumentSHA følger Documents). Ingen tabel oprettes tom længere.
     # Sagsnumrene samles ÉT sted (udvalg.Ider) og bruges derfra overalt.
     assert sql.count("$(TEST_SAGS_IDER|)") == 1 and sql.count("$(TEST_ABA_SAGS_ID|)") == 1
-    assert sql.count("IN (SELECT id FROM udvalg.Ider)") == 6
+    assert sql.count("COLLATE DATABASE_DEFAULT IN (SELECT id FROM udvalg.Ider)") == 6
     assert "TOP (0)" not in sql
     for tabel in ("Cases", "Contacts", "Documents", "DocumentSHA",
                   "Foranstaltningsdata", "GOWorkflows", "JournalNotes"):
@@ -528,3 +528,19 @@ def test_load_alle_med_noegle_koerer_een_sag_hele_vejen(monkeypatch):
     monkeypatch.setattr(cli, "_load_en", lambda *_: pytest.fail("må ikke køre fase for fase"))
     assert cli._load(None, _load_args(noegle="PPR-2015-1")) == 0
     assert kaldt == ["PPR-2015-1"]
+
+
+def test_udvalg_kan_tage_hele_sagstyper():
+    """10-12-2026: én PPR-sagstype ad gangen, fx UDVALG_SAGSPROFILER=ABA."""
+    from pathlib import Path
+    sql = Path("sql/997_udvalg_kilde.sql").read_text(encoding="utf-8")
+    assert sql.count("$(UDVALG_SAGSPROFILER|)") == 1
+    blok = sql[sql.index("INSERT INTO udvalg.Ider"):]
+    assert "c.Organisering = N'PPR'" in blok and "c.Sagsprofil" in blok
+
+
+def test_udvalg_variabel_laeses_fra_env_men_ikke_hemmeligheder(monkeypatch):
+    monkeypatch.setenv("UDVALG_SAGSPROFILER", "ABA")
+    monkeypatch.setenv("SBSYS_PASSWORD", "hemmelig")
+    sql, _ = erstat_variabler("N'$(UDVALG_SAGSPROFILER|)' N'$(SBSYS_PASSWORD|)'", [])
+    assert sql == "N'ABA' N''"

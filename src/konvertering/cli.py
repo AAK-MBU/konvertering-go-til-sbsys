@@ -171,7 +171,9 @@ def _env_diagnose(env_status: str) -> int:
 
 _VARIABEL = re.compile(r"\$\(([A-Za-z_][A-Za-z0-9_]*)(?:\|([^)]*))?\)")
 # Variabler med dette præfiks hentes fra miljøet (.env), hvis --var ikke giver dem.
-ENV_PRAEFIKS = "TEST_"
+# UDVALG_ (10-12-2026): UDVALG_SAGSPROFILER i 997_udvalg_kilde.sql. Stadig kun
+# navne der aldrig er hemmeligheder.
+ENV_PRAEFIKS = ("TEST_", "UDVALG_")
 
 
 def erstat_variabler(sql: str, tildelinger: list[str]) -> tuple[str, list[str]]:
