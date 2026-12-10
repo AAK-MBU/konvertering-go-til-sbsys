@@ -55,8 +55,12 @@ def vurder(katalog: Any, kodelister: Any, mappetype: str, tilbud_id: int,
            kolonne: str, vaerdi: str) -> tuple[str, str]:
     """Én GO-værdi i én kolonne, omsat som konverteringen gør det."""
     udfald = byg_feltvaerdier(katalog, kodelister, mappetype, tilbud_id, {kolonne: vaerdi})
-    if udfald.advarsler:
-        return TOM, "; ".join(a.besked for a in udfald.advarsler)
+    # Kun advarsler om DENNE kolonne: de andre er tomme i testen, og en tom
+    # Sagsbehandler giver selv en advarsel (MBU-systemkontoen, 09-12-2026). Uden
+    # filteret talte hver eneste værdi som tom (set 10-12-2026).
+    egne = [a for a in udfald.advarsler if a.kolonne == kolonne]
+    if egne:
+        return TOM, "; ".join(a.besked for a in egne)
     if udfald.felt_vaerdier:
         return OK, ""
     return UDELADT, ""

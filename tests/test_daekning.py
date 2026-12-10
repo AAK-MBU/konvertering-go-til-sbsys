@@ -10,7 +10,7 @@ from konvertering.tilbudsfelter import Advarsel, Udfald
 
 def test_vurder_folger_konverteringens_udfald(monkeypatch):
     svar = {"ok": Udfald(felt_vaerdier=[{"tilbudFeltId": 1}]),
-            "tom": Udfald(advarsler=[Advarsel("Skole", "findes ikke", "x")]),
+            "tom": Udfald(advarsler=[Advarsel("K", "findes ikke", "x")]),
             "ign": Udfald()}
     monkeypatch.setattr(dk, "byg_feltvaerdier", lambda *a: svar[a[-1]["K"]])
     assert dk.vurder(None, None, "T", 1, "K", "ok") == (dk.OK, "")
@@ -73,3 +73,12 @@ def test_csv_indeholder_kun_problemer(tmp_path):
             dk.Fund("T", "Skole", "Ukendt Skole", 2, dk.TOM, "findes ikke")]
     tekst = dk.skriv(fund, tmp_path / "d.csv").read_text(encoding="utf-8-sig")
     assert "Ukendt Skole" in tekst and "fritekst" not in tekst
+
+
+def test_andre_kolonners_advarsler_taeller_ikke(monkeypatch):
+    """10-12-2026: en tom Sagsbehandler (de andre kolonner er tomme i testen)
+    gav en advarsel, og så blev ALLE værdier talt som tomme."""
+    svar = Udfald(felt_vaerdier=[{"tilbudFeltId": 1}],
+                  advarsler=[Advarsel("Sagsbehandler", "tom i GO - MBU-systemkontoen bruges", None)])
+    monkeypatch.setattr(dk, "byg_feltvaerdier", lambda *a: svar)
+    assert dk.vurder(None, None, "T", 1, "Visiteret", "01-01-2024") == (dk.OK, "")
