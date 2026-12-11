@@ -495,7 +495,11 @@ SELECT
        timer, er ikke afgjort (17-11-2026). Lades tom; vaerdien er bevaret
        i raa_json. */
     NULL,
-    COALESCE(n.[HenvisningsAarsag], n.[Aarsag]),
+    /* Udslagsgivende forhold: altid tom -> '<tom>' -> "Ingen" (23-11-2026,
+       ikke relevant for BU). HenvisningsAarsag hoerer til tilbudsfeltet
+       Henvisningsaarsag paa Gruppeforloeb (tilbudsfelt.csv), ikke her
+       (11-12-2026). Vaerdien er bevaret i raa_json. */
+    NULL,
     (SELECT n.* FOR JSON PATH, WITHOUT_ARRAY_WRAPPER)
 FROM   nummereret AS n
 WHERE  EXISTS (SELECT 1 FROM stg.sag s WHERE s.kilde_noegle = n.[SagsId] COLLATE DATABASE_DEFAULT);
