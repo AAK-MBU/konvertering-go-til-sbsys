@@ -508,3 +508,13 @@ def test_tom_sagsbehandler_uden_systemkonto_i_listen_udelades_med_advarsel():
 def test_andre_tomme_felter_giver_stadig_ingen_advarsel():
     u = _byg("ABA", 7, {"Timer": ""})
     assert u.felt_vaerdier == [] and u.advarsler == []
+
+
+def test_systemkontoen_findes_ogsaa_med_login_i_parentes():
+    # LIS opretter den som "MBU Systemkonto (login)" (11-12-2026).
+    from konvertering.tilbudsfelter import systemkonto_valg
+    katalog = TilbudsfeltKatalog(Klient(), Endpoints())
+    muligheder = [{"id": 1, "vaerdiMulighed": "MBU Systemkonto (svc_x01)"},
+                  {"id": 2, "vaerdiMulighed": "MBU Systemkontoen (svc_x01)"},
+                  {"id": 3, "vaerdiMulighed": "Anden Person (az12345)"}]
+    assert [m["id"] for m in systemkonto_valg(katalog, muligheder)] == [1]

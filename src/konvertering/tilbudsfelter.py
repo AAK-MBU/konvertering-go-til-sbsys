@@ -345,8 +345,14 @@ def systemkonto_valg(katalog, muligheder: list[dict[str, Any]]) -> list[dict[str
         if paa_login:
             return paa_login
     navn = (os.environ.get("KONV_SYSTEMKONTO_NAVN") or SYSTEMKONTO_STANDARDNAVN).strip().casefold()
+    # LIS opretter den som "Navn (login)", ligesom personerne (11-12-2026):
+    # en parentes til sidst ses bort fra.
     return [m for m in muligheder
-            if str(m.get("vaerdiMulighed") or "").strip().casefold() == navn]
+            if _uden_parentes(str(m.get("vaerdiMulighed") or "")).casefold() == navn]
+
+
+def _uden_parentes(tekst: str) -> str:
+    return re.sub(r"\s*\([^()]*\)\s*$", "", tekst.strip()).strip()
 
 
 def _tom_sagsbehandler(katalog, felt: Felt, advar) -> dict[str, Any] | None:
