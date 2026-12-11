@@ -111,6 +111,22 @@ class Kontrol:
         except Exception as e:  # noqa: BLE001 — et område må ikke stoppe resten
             self.tilfoej(omraade, "", "", "", FEJL, maskér(str(e))[:300])
 
+    # --- 0. databasens låse (flere workers) -------------------------------------
+
+    def applaas(self) -> None:
+        """Kan workerne koordinere i databasen? Tager og slipper en
+        applikationslås (sp_getapplock) - samme mekanisme som sikrer at to
+        workers ikke opretter samme barn. Rører ingen data (11-12-2026)."""
+        try:
+            with self.k.db.applaas("konv-kontrol", ventetid_ms=5_000):
+                pass
+            self.tilfoej("database", "applikationslås (flere workers)", "tages og slippes",
+                         "ok", OK)
+        except Exception as e:  # noqa: BLE001 - vises i rapporten
+            self.tilfoej("database", "applikationslås (flere workers)", "tages og slippes",
+                         type(e).__name__, FEJL,
+                         f"{e} - kør IKKE med flere workers før dette er løst")
+
     # --- 1. værter og login --------------------------------------------------
 
     def vaerter(self) -> None:
@@ -397,6 +413,7 @@ class Kontrol:
 
     def alt(self, mappe: Path, brugere: bool = False) -> list[Raekke]:
         self.koer("mapping", lambda: self.filer_mod_db(mappe))
+        self.koer("database", self.applaas)
         self.koer("vaert", self.vaerter)
         self.koer("sagsskabelon", lambda: self.id_og_navn("sagsskabelon", "sagsskabelon",
                                                           "hent_skabeloner"))

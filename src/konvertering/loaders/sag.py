@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
 from collections.abc import Iterable
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
+from ..db import LaasTimeout
 from ..hashing import kort_noegle, maskér
 from ..models import Objekttype, Sag
 from ..sbsys.errors import (
@@ -390,6 +393,32 @@ class SagLoader(Loader[Sag]):
         if not nummer:
             raise PermanentFejl("Intet CPR at oprette personen ud fra")
         cpr, _ = nummer
+        # Flere workers (11-12-2026): to sager på samme barn kan behandles
+        # samtidig. Uden koordinering kunne begge oprette barnet. Låsen er pr.
+        # barn og fælles for alle workers (databasen); inden for den slås
+        # barnet op IGEN, så den der ventede, finder det den anden oprettede.
+        try:
+            with self._personlaas(cpr):
+                return self._opret_person_under_laas(objekt, cpr)
+        except LaasTimeout as e:
+            raise ForbigaaendeFejl(f"Personen oprettes af en anden worker lige nu: {e}") from e
+
+    def _personlaas(self, cpr: str) -> AbstractContextManager[Any]:
+        applaas = getattr(getattr(self.k, "db", None), "applaas", None)
+        if applaas is None:
+            return nullcontext()
+        # Hash, ikke CPR: ressourcenavnet kan ses i SQL Servers låsevisninger.
+        return applaas("konv-person-" + hashlib.sha256(
+            cpr.replace("-", "").encode()).hexdigest()[:40])
+
+    def _opret_person_under_laas(self, objekt: Sag, cpr: str) -> int:
+        for n in (cpr, cpr.replace("-", "")):
+            self._part_cache.pop(n, None)
+        if (fundet := self.find_person(cpr)) is not None:
+            self._part_cache[cpr.replace("-", "")] = fundet
+            log.info("Sag %s: personen findes nu i SBSYS (oprettet af en anden worker) "
+                     "- PartId %s", kort_noegle(objekt.kilde_noegle), fundet)
+            return fundet
         op = self.k.endpoints.operation("sbsip_person")
         svar = self.k.sbsip_klient.kald(
             op.metode, op.sti, operation="sbsip_person",

@@ -1023,3 +1023,66 @@ def test_ingen_supplerende_ingen_kald_til_adgangslisten():
     assert "supplerende_sagsbehandlere" not in p.get("_efter_oprettelse", {})
     loader.send(sag, p)
     assert _adgang(klient) == []
+
+
+# --- samme barn i to workers på én gang (11-12-2026) -----------------------
+
+class Laas:
+    """Optager applaas-kaldene; kan simulere at en anden worker opretter
+    barnet mens vi venter på låsen, eller at ventetiden løber ud."""
+
+    def __init__(self, mens_vi_venter=None, timeout=False):
+        self.ressourcer: list[str] = []
+        self.mens_vi_venter = mens_vi_venter
+        self.timeout = timeout
+
+    def __call__(self, ressource, ventetid_ms=120_000):
+        from contextlib import contextmanager
+
+        from konvertering.db import LaasTimeout
+
+        @contextmanager
+        def cm():
+            if self.timeout:
+                raise LaasTimeout("optaget")
+            self.ressourcer.append(ressource)
+            if self.mens_vi_venter:
+                self.mens_vi_venter()
+            yield
+        return cm()
+
+
+def test_personen_oprettes_under_en_laas_uden_cpr_i_navnet():
+    klient = _uden_person(Klient())
+    loader, _ = _loader(klient)
+    laas = loader.k.db.applaas = Laas()
+    gw = loader.k.sbsip_klient = Gateway(krop={"id": 4242})
+    s = _sag()
+    loader.send(s, loader.payload(s))
+    assert len(laas.ressourcer) == 1 and laas.ressourcer[0].startswith("konv-person-")
+    assert "0101011234" not in laas.ressourcer[0] and "010101" not in laas.ressourcer[0]
+    assert len(gw.log) == 1
+
+
+def test_barnet_oprettet_af_anden_worker_mens_vi_ventede_oprettes_ikke_igen():
+    klient = _uden_person(Klient(), fundet_efter_oprettelse=True)
+    loader, _ = _loader(klient)
+    # Den anden worker opretter barnet, mens denne venter på låsen.
+    loader.k.db.applaas = Laas(mens_vi_venter=lambda: klient.oprettet.update(ja=True))
+    gw = loader.k.sbsip_klient = Gateway(krop={"id": 4242})
+    s = _sag()
+    p = loader.payload(s)                       # barnet findes ikke endnu -> pladsholder
+    loader.send(s, p)
+    assert gw.log == [], "SBSIP kaldes ikke: barnet blev fundet efter låsen"
+    opret = next(x for x in klient.log if x["sti"].endswith("/sag/template"))["json"]
+    assert opret["PrimaryPart"]["PartId"] == 99
+
+
+def test_laas_der_ikke_kan_tages_er_forbigaaende():
+    from konvertering.sbsys.errors import ForbigaaendeFejl
+    loader, _ = _loader(_uden_person(Klient()))
+    loader.k.db.applaas = Laas(timeout=True)
+    loader.k.sbsip_klient = Gateway(krop={"id": 4242})
+    s = _sag()
+    with pytest.raises(ForbigaaendeFejl):
+        loader.send(s, loader.payload(s))

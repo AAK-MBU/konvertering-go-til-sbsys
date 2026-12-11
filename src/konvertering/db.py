@@ -27,6 +27,10 @@ log = logging.getLogger(__name__)
 DEADLOCK_FORSOEG = 5
 
 
+class LaasTimeout(Exception):
+    """En anden worker holdt applikationslåsen længere end ventetiden."""
+
+
 def er_deadlock(fejl: BaseException) -> bool:
     args = getattr(fejl, "args", ()) or ()
     return (bool(args) and str(args[0]) == "40001") or "(1205)" in str(fejl)
@@ -117,6 +121,36 @@ class Database:
             raise
         finally:
             markoer.close()
+
+    @contextmanager
+    def applaas(self, ressource: str, ventetid_ms: int = 120_000) -> Iterator[None]:
+        """Eksklusiv lås på tværs af workers - SQL Servers sp_getapplock.
+
+        Alle workers deler databasen, så den er det naturlige sted at
+        koordinere. Låsen ejes af SESSIONEN, ikke en transaktion: den
+        overlever de commits udfoer() laver undervejs, og den slippes af sig
+        selv hvis workeren dør (forbindelsen lukkes). Ressourcenavnet må
+        ikke indeholde persondata - det kan ses i SQL Servers låsevisninger.
+        Bruges til at to workers ikke opretter samme barn (11-12-2026).
+        """
+        with self.transaktion() as markoer:
+            markoer.execute(
+                "SET NOCOUNT ON; DECLARE @r INT; "
+                "EXEC @r = sp_getapplock @Resource = ?, @LockMode = 'Exclusive', "
+                "@LockOwner = 'Session', @LockTimeout = ?; SELECT @r AS r;",
+                ressource, ventetid_ms)
+            resultat = int(markoer.fetchone()[0])
+        if resultat < 0:     # -1 timeout, -2 annulleret, -3 deadlock, -999 fejl
+            raise LaasTimeout(f"Låsen {ressource} kunne ikke tages (sp_getapplock {resultat})")
+        try:
+            yield
+        finally:
+            try:
+                with self.transaktion() as markoer:
+                    markoer.execute("EXEC sp_releaseapplock @Resource = ?, @LockOwner = 'Session'",
+                                    ressource)
+            except Exception as e:  # noqa: BLE001 - låsen slippes senest når forbindelsen lukkes
+                log.warning("Låsen %s kunne ikke slippes: %s", ressource, e)
 
     def hent_alle(self, sql: str, *parametre: Any) -> list[dict[str, Any]]:
         def laes() -> list[dict[str, Any]]:
