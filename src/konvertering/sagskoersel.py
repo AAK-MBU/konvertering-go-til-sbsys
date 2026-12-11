@@ -202,6 +202,48 @@ def workitem_reference(boelge: str | None, sag_noegle: str) -> str:
     return f"{boelge or '-'}_{sag_noegle}"[:100]
 
 
+# Workitemets data (11-12-2026): nok til at se i ATH hvad sagen er og hvad der
+# forventes, men ALDRIG persondata (CPR, navne, titler) — ATH viser dataen
+# for alle med adgang, og ATS gemmer den i sin egen database.
+_FORVENTET = """
+SELECT sag_noegle, 'dokumenter' AS slags, COUNT(*) AS antal FROM stg.dokument
+WHERE  sag_noegle IN (SELECT kilde_noegle FROM stg.sag WHERE {filter}) GROUP BY sag_noegle
+UNION ALL
+SELECT sag_noegle, 'indsatser', COUNT(*) FROM stg.indsats
+WHERE  sag_noegle IN (SELECT kilde_noegle FROM stg.sag WHERE {filter}) GROUP BY sag_noegle
+"""
+
+
+def forventede_antal(db: Any, *, boelge: str | None = None,
+                     sag_noegle: str | None = None) -> dict[str, dict[str, int]]:
+    """Antal dokumenter og indsatser i stg pr. sag — for en bølge eller én sag.
+    Ét opslag for hele bølgen, ikke ét pr. sag."""
+    if sag_noegle is not None:
+        filter_, param = "kilde_noegle = ?", sag_noegle
+    elif boelge is not None:
+        filter_, param = "boelge = ?", boelge
+    else:
+        raise ValueError("angiv boelge eller sag_noegle")
+    ud: dict[str, dict[str, int]] = {}
+    for r in db.hent_alle(_FORVENTET.format(filter=filter_), param, param):
+        ud.setdefault(str(r["sag_noegle"]), {})[str(r["slags"])] = int(r["antal"])
+    return ud
+
+
+def workitem_data(raekke: dict[str, Any], forventet: dict[str, dict[str, int]]) -> dict[str, Any]:
+    """{"sag_noegle", "boelge", "sagstype", "status_go", "forventet": {...}}."""
+    noegle = str(raekke["kilde_noegle"])
+    antal = forventet.get(noegle, {})
+    return {
+        "sag_noegle": noegle,
+        "boelge": raekke.get("boelge"),
+        "sagstype": raekke.get("sagstype_go") or "",
+        "status_go": raekke.get("status_go") or "",
+        "forventet": {"dokumenter": antal.get("dokumenter", 0),
+                      "indsatser": antal.get("indsatser", 0)},
+    }
+
+
 def workitem_udfald(res: SagsResultat) -> tuple[str, str]:
     """(complete | pending_user, tekst) til workitemet."""
     if res.allerede_konverteret:

@@ -51,6 +51,8 @@ from konvertering.sagskoersel import (
     AFVENTER_BRUGER,
     SagsKoersel,
     boelgens_sager,
+    forventede_antal,
+    workitem_data,
     workitem_reference,
     workitem_udfald,
 )
@@ -160,6 +162,7 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
     # at fylde køen igen.
     i_koeen = _referencer_i_koeen(workqueue)
 
+    forventet = forventede_antal(db, boelge=valgt_boelge)
     antal = allerede = 0
     for raekke in boelgens_sager(db, valgt_boelge):
         noegle = str(raekke["kilde_noegle"])
@@ -167,10 +170,7 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
         if reference in i_koeen:
             allerede += 1
             continue
-        workqueue.add_item(
-            data={"sag_noegle": noegle, "boelge": raekke.get("boelge")},
-            reference=reference,
-        )
+        workqueue.add_item(data=workitem_data(raekke, forventet), reference=reference)
         i_koeen.add(reference)
         antal += 1
 
@@ -193,8 +193,9 @@ async def populate_one(workqueue: Workqueue, settings: Settings, noegle: str) ->
     """
     db = Database(settings.db)
     try:
-        raekke = db.hent_en("SELECT kilde_noegle, boelge FROM stg.sag WHERE kilde_noegle = ?",
-                            noegle)
+        raekke = db.hent_en("SELECT kilde_noegle, boelge, sagstype_go, status_go "
+                            "FROM stg.sag WHERE kilde_noegle = ?", noegle)
+        forventet = forventede_antal(db, sag_noegle=noegle) if raekke else {}
     finally:
         db.luk()
     if raekke is None:
@@ -204,8 +205,7 @@ async def populate_one(workqueue: Workqueue, settings: Settings, noegle: str) ->
     if reference in _referencer_i_koeen(workqueue):
         log.info("Sagen står allerede i køen (%s) — ikke lagt igen", reference)
         return
-    workqueue.add_item(data={"sag_noegle": noegle, "boelge": raekke.get("boelge")},
-                       reference=reference)
+    workqueue.add_item(data=workitem_data(raekke, forventet), reference=reference)
     log.info("Lagde én sag i køen: %s", reference)
 
 

@@ -217,3 +217,32 @@ def test_ikke_allerede_konverteret_naar_noget_blev_sendt_eller_manglede():
     s, _ = _koersel(Resultat(behandlet=1, sprunget_over=1), None,
                     Resultat(behandlet=1, sprunget_over=1, udeladt=1))
     assert s.koer("PPR-1").allerede_konverteret
+
+
+def test_workitem_data_har_sagstype_status_og_forventet_men_ingen_persondata():
+    """11-12-2026: nok til at se i ATH hvad sagen er - aldrig CPR, navn, titel."""
+    from konvertering.sagskoersel import workitem_data
+
+    raekke = {"kilde_noegle": "PPR-1", "boelge": "ppr", "sagstype_go": "ABA",
+              "status_go": "Åben", "titel": "hemmelig", "cpr": "0101011234"}
+    d = workitem_data(raekke, {"PPR-1": {"dokumenter": 50, "indsatser": 26}})
+    assert d == {"sag_noegle": "PPR-1", "boelge": "ppr", "sagstype": "ABA",
+                 "status_go": "Åben", "forventet": {"dokumenter": 50, "indsatser": 26}}
+    tom = workitem_data({"kilde_noegle": "PPR-2", "boelge": "ppr"}, {})
+    assert tom["forventet"] == {"dokumenter": 0, "indsatser": 0} and tom["sagstype"] == ""
+
+
+def test_forventede_antal_et_opslag_for_boelgen_eller_en_sag():
+    from konvertering.sagskoersel import forventede_antal
+
+    kald = []
+
+    def hent_alle(sql, *p):
+        kald.append((sql, p))
+        return [{"sag_noegle": "PPR-1", "slags": "dokumenter", "antal": 3},
+                {"sag_noegle": "PPR-1", "slags": "indsatser", "antal": 2}]
+    db = SimpleNamespace(hent_alle=hent_alle)
+    assert forventede_antal(db, boelge="ppr") == {"PPR-1": {"dokumenter": 3, "indsatser": 2}}
+    assert "boelge = ?" in kald[0][0] and kald[0][1] == ("ppr", "ppr")
+    forventede_antal(db, sag_noegle="PPR-1")
+    assert "kilde_noegle = ?" in kald[1][0] and kald[1][1] == ("PPR-1", "PPR-1")
