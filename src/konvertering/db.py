@@ -8,6 +8,8 @@ query-planer vi har brug for at kunne læse, når der er 2 mio. dokumenter.
 from __future__ import annotations
 
 import logging
+import random
+import time
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
@@ -15,6 +17,33 @@ from typing import Any
 from .config import DatabaseIndstillinger
 
 log = logging.getLogger(__name__)
+
+# Deadlock (SQL Server 1205, SQLSTATE 40001): med flere workers kan to
+# MERGE ... WITH (HOLDLOCK) på konv.id_map låse hinanden, og SQL Server
+# afbryder den ene ("deadlock victim ... Rerun the transaction"). Set
+# 11-12-2026 med 3 workers. Transaktionen er rullet HELT tilbage, og hver
+# sætning er sin egen transaktion, så den køres blot igen efter en kort,
+# tilfældig pause.
+DEADLOCK_FORSOEG = 5
+
+
+def er_deadlock(fejl: BaseException) -> bool:
+    args = getattr(fejl, "args", ()) or ()
+    return (bool(args) and str(args[0]) == "40001") or "(1205)" in str(fejl)
+
+
+def _med_deadlock_genforsoeg(arbejde):  # noqa: ANN001, ANN202
+    for forsoeg in range(1, DEADLOCK_FORSOEG + 1):
+        try:
+            return arbejde()
+        except Exception as e:
+            if not er_deadlock(e) or forsoeg == DEADLOCK_FORSOEG:
+                raise
+            pause = 0.1 * 2 ** forsoeg + random.uniform(0, 0.2)
+            log.warning("Database-deadlock (forsøg %d af %d) - prøver igen om %.1f s",
+                        forsoeg, DEADLOCK_FORSOEG, pause)
+            time.sleep(pause)
+    raise AssertionError("uopnåeligt")
 
 
 class SqlScriptFejl(RuntimeError):
@@ -90,10 +119,13 @@ class Database:
             markoer.close()
 
     def hent_alle(self, sql: str, *parametre: Any) -> list[dict[str, Any]]:
-        with self.forbindelse.cursor() as markoer:
-            markoer.execute(sql, *parametre)
-            kolonner = [k[0] for k in markoer.description]
-            return [dict(zip(kolonner, raekke, strict=False)) for raekke in markoer.fetchall()]
+        def laes() -> list[dict[str, Any]]:
+            with self.forbindelse.cursor() as markoer:
+                markoer.execute(sql, *parametre)
+                kolonner = [k[0] for k in markoer.description]
+                return [dict(zip(kolonner, raekke, strict=False))
+                        for raekke in markoer.fetchall()]
+        return _med_deadlock_genforsoeg(laes)
 
     def hent_i_sider(
         self,
@@ -174,9 +206,11 @@ class Database:
         return raekker[0] if raekker else None
 
     def udfoer(self, sql: str, *parametre: Any) -> int:
-        with self.transaktion() as markoer:
-            markoer.execute(sql, *parametre)
-            return markoer.rowcount
+        def skriv() -> int:
+            with self.transaktion() as markoer:
+                markoer.execute(sql, *parametre)
+                return markoer.rowcount
+        return _med_deadlock_genforsoeg(skriv)
 
     def udfoer_mange(self, sql: str, raekker: Sequence[Sequence[Any]],
                      hurtig: bool = False) -> int:
