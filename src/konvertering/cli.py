@@ -1518,7 +1518,10 @@ def _load_sag_komplet(settings: Settings, args) -> int:
     )
     kontekst = byg_kontekst(settings, run_id, sagens_boelge, args.vis_payload)
     try:
-        res = SagsKoersel(kontekst).koer(args.noegle)
+        from .sagskoersel import forventede_antal
+        forventet = forventede_antal(db, sag_noegle=args.noegle).get(
+            args.noegle, {"dokumenter": 0, "indsatser": 0})
+        res = SagsKoersel(kontekst).koer(args.noegle, forventet)
         afslut_run(db, run_id, "ok", res.opsummering()[:1000])
     except Exception as e:
         afslut_run(db, run_id, "fejlet", str(e)[:1000])

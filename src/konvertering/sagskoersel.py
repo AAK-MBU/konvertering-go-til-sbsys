@@ -47,6 +47,31 @@ _SKJULTE_DOKUMENTER = """
 """
 
 
+# Optællingen mod workitemets 'forventet' (11-12-2026): hvor mange af sagens
+# dokumenter og indsatser i stg der står som færdige i konv.id_map. Uafhængig
+# af loadernes arbejdslister, så en række de aldrig så, også bliver opdaget.
+# 'skipped' og 'manual' er afgjorte (står ikke længere i arbejdslisten).
+_REDEGJORT = """
+    SELECT 'dokumenter' AS slags, COUNT(*) AS antal
+    FROM   stg.dokument d
+    JOIN   konv.id_map m
+           ON  m.objekt_type  = 'dokument'
+           AND m.kilde_noegle = d.kilde_noegle
+           AND m.status IN ('loaded', 'skipped', 'manual')
+    WHERE  d.sag_noegle = ?
+    UNION ALL
+    SELECT 'indsatser', COUNT(*)
+    FROM   stg.indsats i
+    JOIN   konv.id_map m
+           ON  m.objekt_type  = 'indsats'
+           AND m.kilde_noegle = i.kilde_noegle
+           AND m.status IN ('loaded', 'skipped', 'manual')
+    WHERE  i.sag_noegle = ?
+"""
+# Trinnet hvis 'udeladt' (bevidst ignorer, aldrig i id_map) tæller med.
+_TRIN_FOR = {"dokumenter": "dokument", "indsatser": "indsats"}
+
+
 @dataclass
 class SagsResultat:
     sag_noegle: str
@@ -59,12 +84,25 @@ class SagsResultat:
     skjulte_dokumenter: int = 0
     sbsys_id: str | None = None    # sagens id i SBSYS, når den er indlæst
     sbsys_nummer: str | None = None  # sagsnummeret i SBSYS (fx 17.03.20-G01-1-26)
+    # Workitemets forventede antal og det der er gjort rede for (11-12-2026).
+    # None = ikke tjekket (dry-run, sagen ikke indlæst, eller intet forventet).
+    forventet: dict[str, int] | None = None
+    redegjort: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def afvigelser(self) -> list[str]:
+        """"forventet 50 dokumenter, 48 gjort rede for" pr. afvigende slags."""
+        if self.forventet is None:
+            return []
+        return [f"forventet {n} {slags}, {self.redegjort.get(slags, 0)} gjort rede for"
+                for slags, n in self.forventet.items()
+                if self.redegjort.get(slags, 0) != n]
 
     @property
     def allerede_konverteret(self) -> bool:
         """Sagen og alt dens indhold var konverteret FØR denne kørsel: intet
         manglede, og intet blev sendt (09-12-2026)."""
-        if self.sag_status != "loaded" or self.skjulte_dokumenter:
+        if self.sag_status != "loaded" or self.skjulte_dokumenter or self.afvigelser:
             return False
         sag = self.trin.get("sag")
         if sag is None or sag.indlaest:
@@ -81,7 +119,7 @@ class SagsResultat:
             return True
         if self.sag_status != "loaded":
             return False
-        if self.skjulte_dokumenter:
+        if self.skjulte_dokumenter or self.afvigelser:
             return False
         return all(r.afvist == 0 and r.fejlet == 0 for r in self.trin.values())
 
@@ -102,6 +140,7 @@ class SagsResultat:
                 for t, r in self.trin.items() if r.afvist or r.fejlet]
         if self.skjulte_dokumenter:
             dele.append(f"{self.skjulte_dokumenter} dokument(er) uden brugbar fil")
+        dele.extend(self.afvigelser)
         return "; ".join(dele)
 
     def allerede_tekst(self) -> str:
@@ -137,7 +176,10 @@ class SagsKoersel:
         self.k = k
         self.loadere = loadere or {t: LOADERS[t](k) for t in TRIN}
 
-    def koer(self, sag_noegle: str) -> SagsResultat:
+    def koer(self, sag_noegle: str, forventet: dict[str, Any] | None = None) -> SagsResultat:
+        """``forventet`` er workitemets {"dokumenter": n, "indsatser": n}. Gives
+        det, tælles efter: en sag er kun færdig når hvert dokument og hver
+        indsats er gjort rede for (indlæst eller bevidst udeladt)."""
         res = SagsResultat(sag_noegle=sag_noegle, dry_run=bool(self.k.settings.dry_run))
 
         # 1) Sagen. Opsætningsfejl (login, vært, certifikat) slipper igennem
@@ -170,12 +212,25 @@ class SagsKoersel:
         raekke = self.k.db.hent_en(_SKJULTE_DOKUMENTER, sag_noegle)
         res.skjulte_dokumenter = int((raekke or {}).get("antal") or 0)
 
+        if forventet and not res.dry_run:
+            self._tael_efter(res, forventet)
+
+        if res.afvigelser:
+            log.warning("Sag: antallet passer ikke - %s", "; ".join(res.afvigelser))
         if res.allerede_konverteret:
             log.info("Sag: %s", res.allerede_tekst())
         else:
             log.info("Sag: %s%s", res.opsummering(),
                      " — FÆRDIG" if res.faerdig else f" — IKKE færdig: {res.grund()}")
         return res
+
+    def _tael_efter(self, res: SagsResultat, forventet: dict[str, Any]) -> None:
+        res.forventet = {slags: int(forventet.get(slags) or 0) for slags in _TRIN_FOR}
+        for r in self.k.db.hent_alle(_REDEGJORT, res.sag_noegle, res.sag_noegle):
+            res.redegjort[str(r["slags"])] = int(r["antal"])
+        for slags, trin in _TRIN_FOR.items():
+            r = res.trin.get(trin)
+            res.redegjort[slags] = res.redegjort.get(slags, 0) + (r.udeladt if r else 0)
 
 
 # --- Automation Server ------------------------------------------------------

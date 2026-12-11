@@ -246,3 +246,52 @@ def test_forventede_antal_et_opslag_for_boelgen_eller_en_sag():
     assert "boelge = ?" in kald[0][0] and kald[0][1] == ("ppr", "ppr")
     forventede_antal(db, sag_noegle="PPR-1")
     assert "kilde_noegle = ?" in kald[1][0] and kald[1][1] == ("PPR-1", "PPR-1")
+
+
+# --- optælling mod workitemets 'forventet' (11-12-2026) ---------------------
+
+def _med_optaelling(s, dokumenter: int, indsatser: int):
+    s.k.db.hent_alle = lambda _sql, *_p: [{"slags": "dokumenter", "antal": dokumenter},
+                                          {"slags": "indsatser", "antal": indsatser}]
+    return s
+
+
+def test_antallet_passer_sagen_er_faerdig():
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1),
+                    Resultat(behandlet=3, indlaest=3), Resultat(behandlet=2, indlaest=2))
+    res = _med_optaelling(s, 3, 2).koer("PPR-1", {"dokumenter": 3, "indsatser": 2})
+    assert res.faerdig and res.afvigelser == []
+
+
+def test_en_raekke_loaderen_aldrig_saa_goer_sagen_ufaerdig():
+    # Loaderne melder alt ok, men kun 2 af 3 dokumenter står i id_map.
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1),
+                    Resultat(behandlet=2, indlaest=2), Resultat(behandlet=2, indlaest=2))
+    res = _med_optaelling(s, 2, 2).koer("PPR-1", {"dokumenter": 3, "indsatser": 2})
+    assert not res.faerdig
+    assert "forventet 3 dokumenter, 2 gjort rede for" in res.grund()
+    from konvertering.sagskoersel import AFVENTER_BRUGER, workitem_udfald
+    assert workitem_udfald(res)[0] == AFVENTER_BRUGER
+
+
+def test_bevidst_udeladte_taeller_som_gjort_rede_for():
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1), Resultat(),
+                    Resultat(behandlet=4, indlaest=3, sprunget_over=1, udeladt=1))
+    res = _med_optaelling(s, 0, 3).koer("PPR-1", {"dokumenter": 0, "indsatser": 4})
+    assert res.faerdig, res.afvigelser
+
+
+def test_genkoersel_af_faerdig_sag_passer_stadig():
+    # Alt stod i id_map før kørslen: loaderne ser intet, optællingen alt.
+    s, _ = _koersel(Resultat(behandlet=1, sprunget_over=1))
+    res = _med_optaelling(s, 50, 26).koer("PPR-1", {"dokumenter": 50, "indsatser": 26})
+    assert res.allerede_konverteret and res.faerdig
+
+
+def test_ingen_optaelling_i_dry_run_eller_uden_forventet():
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1), dry_run=True)
+    s.k.db.hent_alle = lambda *_: (_ for _ in ()).throw(AssertionError("må ikke tælle"))
+    assert s.koer("PPR-1", {"dokumenter": 9, "indsatser": 9}).afvigelser == []
+    s2, _ = _koersel(Resultat(behandlet=1, indlaest=1))
+    s2.k.db.hent_alle = s.k.db.hent_alle
+    assert s2.koer("PPR-1").faerdig

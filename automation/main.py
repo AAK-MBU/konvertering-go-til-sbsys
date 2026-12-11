@@ -235,7 +235,7 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
                 if not sag_noegle:
                     raise WorkItemError("workitem mangler sag_noegle")
                 try:
-                    res = koersel.koer(str(sag_noegle))
+                    res = koersel.koer(str(sag_noegle), item.data.get("forventet"))
                 except (AutentifikationsFejl, VaertsnavnFejl, CertifikatFejl):
                     # Fejl i opsætningen (login, vært, certifikat), ikke i
                     # sagens data. Stop sessionen frem for at brænde resten
