@@ -45,7 +45,7 @@ def test_filtre_paa_boelge_og_dato():
 
 
 def test_ukendt_regel_vises_som_den_er():
-    assert oversigt.bemaerkninger(Counter({"fil_mangler": 1})) == "fil_mangler (1)"
+    assert oversigt.bemaerkninger(Counter({"noget_nyt": 1})) == "noget_nyt (1)"
 
 
 def test_filen_har_ingen_persondata_kolonner(tmp_path):
@@ -94,3 +94,14 @@ def test_arket_har_filter_fed_overskrift_fast_raekke_og_bredder(tmp_path):
     assert ark.column_dimensions["A"].width == len("PPR-2022-000001-001") + 2
     assert ark.column_dimensions["H"].width == oversigt.MAKS_BREDDE
     assert ark["I2"].number_format == oversigt.DATOFORMAT
+
+
+def test_bemaerkninger_oversaetter_sbsys_afvisninger_og_skjuler_loeste():
+    """11-12-2026: 'sbsys_afviste (1)' sagde ingenting, og en løst afvisning
+    blev stående. Krypterede mails får egen tekst; beskrivelsen vises aldrig."""
+    sql = oversigt._BEMAERKNINGER
+    assert "krypteret mail" in sql and "'krypteret_mail'" in sql
+    assert "a.alvorlighed <> 'blok' OR ISNULL(m.status, '') <> 'loaded'" in sql
+    assert "a.beskrivelse AS" not in sql and "SELECT a.beskrivelse" not in sql
+    assert oversigt.bemaerkninger(Counter({"krypteret_mail": 1})) == \
+        "dokument er en krypteret mail - kan ikke overføres til SBSYS (1)"

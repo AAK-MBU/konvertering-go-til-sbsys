@@ -25,7 +25,24 @@ REGLER = {
     "opretter_ukendt": "dokumentets opretter sat til MBU Systemkonto",
     "supplerende_ukendt": "supplerende sagsbehandler fra GO findes ikke i SBSYS - ikke på adgangslisten",
     "supplerende_ikke_sat": "supplerende sagsbehandlere ikke sat på adgangslisten",
+    # Afvisninger (11-12-2026): vises kun mens dokumentet/indsatsen IKKE er
+    # overført - lykkes en genkørsel, forsvinder bemærkningen.
+    "krypteret_mail": "dokument er en krypteret mail - kan ikke overføres til SBSYS",
+    "sbsys_afviste": "afvist af SBSYS - ikke overført",
+    "fil_mangler": "dokumentets fil findes ikke - ikke overført",
+    "fil_tom": "dokumentets fil er tom - ikke overført",
+    "fil_for_stor": "dokumentets fil er for stor - ikke overført",
+    "fil_tvetydig": "dokumentets fil kan ikke findes entydigt - ikke overført",
+    "mangler_periode": "indsats uden periode - ikke overført",
+    "ukendt_enhedstype": "indsats med ukendt enhedstype - ikke overført",
 }
+
+# SBSYS' egne afvisninger har kun én regel ('sbsys_afviste'); teksten afgør
+# hvilken. Kun mønstre der aldrig rummer persondata - beskrivelsen selv kan
+# (fx mailens emne) og vises derfor ALDRIG i oversigten.
+_SBSYS_GRUNDE = """
+CASE WHEN a.regel = 'sbsys_afviste' AND a.beskrivelse LIKE N'%krypteret mail%'
+     THEN 'krypteret_mail' ELSE a.regel END"""
 
 KOLONNER = ["GO-sagsnummer", "Sagstype", "SBSYS-sagsnummer", "SBSYS-sags-id", "Bølge",
             "Dokumenter", "Indsatser", "Bemærkninger", "Konverteret"]
@@ -70,7 +87,7 @@ WHERE x.status = 'loaded' AND x.sag_noegle IS NOT NULL
 GROUP BY x.sag_noegle, x.objekt_type
 """
 
-_BEMAERKNINGER = """
+_BEMAERKNINGER = f"""
 SELECT COALESCE(
          CASE a.objekt_type
            WHEN 'indsats' THEN LEFT(a.kilde_noegle, CHARINDEX('|', a.kilde_noegle + '|') - 1)
@@ -78,20 +95,26 @@ SELECT COALESCE(
                                          n.SagsId COLLATE DATABASE_DEFAULT)
          END, a.kilde_noegle) AS sag_noegle,
        -- Pr. objekt, ikke pr. række: en genkørsel skriver samme advarsel igen.
-       a.regel, COUNT(DISTINCT a.objekt_type + ':' + a.kilde_noegle) AS antal
+       {_SBSYS_GRUNDE} AS regel, COUNT(DISTINCT a.objekt_type + ':' + a.kilde_noegle) AS antal
 FROM   konv.afvist a
+LEFT   JOIN konv.id_map m
+       ON m.objekt_type = a.objekt_type AND m.kilde_noegle = a.kilde_noegle
 LEFT   JOIN GOStaging.dbo.Documents d
        ON a.objekt_type = 'dokument'
       AND CONVERT(VARCHAR(200), d.DokumentID) COLLATE DATABASE_DEFAULT = a.kilde_noegle
 LEFT   JOIN GOStaging.dbo.JournalNotes n
        ON a.objekt_type = 'dokument'
       AND 'JN:' + CONVERT(VARCHAR(196), n.DokumentID) COLLATE DATABASE_DEFAULT = a.kilde_noegle
+-- Advarsler altid (objektet ER overført, med en reserveløsning); afvisninger
+-- kun mens objektet ikke er overført. Også 'manual' (bevidst ikke overført)
+-- vises: sagsbehandleren skal vide at dokumentet mangler i SBSYS.
+WHERE  a.alvorlighed <> 'blok' OR ISNULL(m.status, '') <> 'loaded'
 GROUP  BY COALESCE(
          CASE a.objekt_type
            WHEN 'indsats' THEN LEFT(a.kilde_noegle, CHARINDEX('|', a.kilde_noegle + '|') - 1)
            WHEN 'dokument' THEN COALESCE(d.SagsId COLLATE DATABASE_DEFAULT,
                                          n.SagsId COLLATE DATABASE_DEFAULT)
-         END, a.kilde_noegle), a.regel
+         END, a.kilde_noegle), {_SBSYS_GRUNDE}
 """
 
 
