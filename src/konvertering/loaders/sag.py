@@ -460,13 +460,7 @@ class SagLoader(Loader[Sag]):
     def _supplerende_ider(self, objekt: Sag) -> list[int]:
         """De supplerende sagsbehandlere der findes som SBSYS-brugere, uden
         sagens egen sagsbehandler. Kun opslag (read-only), så de også ses i
-        dry-run og --vis-payload. Uden core-API'et kan de ikke sættes, og
-        så afvises sagen FØR oprettelsen frem for at mangle dem bagefter."""
-        if getattr(self.k, "core_klient", None) is None:
-            raise ValideringsFejl(
-                "Sagen har supplerende sagsbehandlere, men SBSYS_CORE_BASE_URL er "
-                "ikke sat - de kan ikke tilføjes", regel="core_api_mangler",
-                felt="supplerende")
+        dry-run og --vis-payload."""
         ider: list[int] = []
         for az in objekt.supplerende:
             bruger_id = self._brugere.bruger_id(az)
@@ -476,17 +470,22 @@ class SagLoader(Loader[Sag]):
         return ider
 
     def _saet_supplerende(self, objekt: Sag, sbsys_id: str, ider: list[int]) -> None:
-        """Tilføj de supplerende sagsbehandlere der ikke allerede står på sagen
-        (core-API'et, 11-12-2026). Som kommentar og status: en fejl afviser
-        IKKE sagen — den findes, og en dublet er værre end en manglende
-        supplerende sagsbehandler. Advarsler i konv.afvist:
-        'supplerende_ukendt' (ikke en SBSYS-bruger) og 'supplerende_ikke_sat'."""
+        """GO's supplerende sagsbehandlere på sagens ADGANGSLISTE (Personer),
+        ikke i SBSYS' felt for supplerende sagsbehandlere (besluttet
+        11-12-2026: adgang er det der tæller, og feltet viste kun ét navn).
+
+        GET adgangslisten, tilføj de manglende under Brugere, PUT HELE listen
+        tilbage — PUT erstatter, så grupper og eksisterende personer skal med.
+        Ingen PUT hvis alle allerede står der (genkørsel). Som kommentar og
+        status afviser en fejl IKKE sagen: den findes, og en dublet er værre.
+        Advarsler i konv.afvist: 'supplerende_ukendt' (ikke en SBSYS-bruger)
+        og 'supplerende_ikke_sat'."""
         noegle = objekt.kilde_noegle
         ukendte = [az for az in objekt.supplerende if self._brugere.bruger_id(az) is None]
         for az in ukendte:
             self._afvis(noegle, "supplerende_ukendt", "advarsel",
                         "En supplerende sagsbehandler fra GO findes ikke som bruger i "
-                        "SBSYS - ikke tilføjet", felt="supplerende", vaerdi=az)
+                        "SBSYS - ikke sat på adgangslisten", felt="supplerende", vaerdi=az)
         if ukendte:
             log.warning("Sag %s: %d supplerende sagsbehandler(e) findes ikke i SBSYS",
                         kort_noegle(noegle), len(ukendte))
@@ -495,30 +494,32 @@ class SagLoader(Loader[Sag]):
         e = self.k.endpoints
         kontekst = {"objekt_type": "sag", "kilde_noegle": noegle}
         try:
-            hent = e.operation("hent_sekundaere_sagsbehandlere", sag_id=sbsys_id)
-            svar = self.k.core_klient.kald(hent.metode, hent.sti,
-                                           operation="hent_sekundaere_sagsbehandlere",
-                                           forventede_status=hent.forventede_status,
-                                           kontekst=kontekst)
-            findes = {int(b[n]) for b in (svar.krop if isinstance(svar.krop, list) else [])
-                      if isinstance(b, dict) for n in ("Id", "id") if b.get(n) is not None}
-            tilfoej = e.operation("tilfoej_sekundaer_sagsbehandler", sag_id=sbsys_id)
+            hent = e.operation("hent_adgangsliste", sag_id=sbsys_id)
+            liste = self.k.klient.kald(hent.metode, hent.sti, operation="hent_adgangsliste",
+                                       forventede_status=hent.forventede_status,
+                                       kontekst=kontekst).krop
+            if not isinstance(liste, dict):
+                raise PermanentFejl("hent_adgangsliste: svaret er ikke en adgangsliste")
+            personer = list(liste.get("Brugere") or [])
+            findes = {int(b["Id"]) for b in personer
+                      if isinstance(b, dict) and b.get("Id") is not None}
             nye = [i for i in ider if i not in findes]
-            for bruger_id in nye:
-                self.k.core_klient.kald(
-                    tilfoej.metode, tilfoej.sti, operation="tilfoej_sekundaer_sagsbehandler",
-                    json={"sagId": int(sbsys_id), "brugerId": int(bruger_id)},
-                    forventede_status=tilfoej.forventede_status, kontekst=kontekst)
-            log.info("Sag %s (id=%s): %d supplerende sagsbehandler(e) tilføjet, %d fandtes",
-                     kort_noegle(noegle), sbsys_id, len(nye), len(ider) - len(nye))
+            if nye:
+                liste["Brugere"] = personer + [{"Id": int(i)} for i in nye]
+                put = e.operation("opdater_adgangsliste", sag_id=sbsys_id)
+                self.k.klient.kald(put.metode, put.sti, operation="opdater_adgangsliste",
+                                   json=liste, forventede_status=put.forventede_status,
+                                   kontekst=kontekst)
+            log.info("Sag %s (id=%s): %d supplerende sagsbehandler(e) sat på adgangslisten, "
+                     "%d stod der", kort_noegle(noegle), sbsys_id, len(nye), len(ider) - len(nye))
         except (VaertsnavnFejl, CertifikatFejl):
             raise
         except (PermanentFejl, ForbigaaendeFejl) as fejl:
-            log.warning("Sag %s oprettet (id=%s), men supplerende sagsbehandlere kunne "
-                        "ikke sættes: %s", kort_noegle(noegle), sbsys_id, maskér(str(fejl)))
+            log.warning("Sag %s oprettet (id=%s), men adgangslisten kunne ikke opdateres: %s",
+                        kort_noegle(noegle), sbsys_id, maskér(str(fejl)))
             self._afvis(noegle, "supplerende_ikke_sat", "advarsel",
                         f"Sagen er oprettet i SBSYS (id={sbsys_id}), men de supplerende "
-                        f"sagsbehandlere blev ikke sat: {maskér(str(fejl))}",
+                        f"sagsbehandlere blev ikke sat på adgangslisten: {maskér(str(fejl))}",
                         felt="supplerende", vaerdi=None)
 
     def _saet_status(self, objekt: Sag, sbsys_id: str, krop: dict[str, Any]) -> None:
@@ -768,7 +769,8 @@ class SagLoader(Loader[Sag]):
 # med vilje: SBSYS har ingen felter der starter med en, saa den kan aldrig
 # kollidere med et rigtigt felt — og send() fjerner den foer kaldet.
 EFTER_OPRETTELSE = "_efter_oprettelse"
-# Under _efter_oprettelse: de supplerende sagsbehandleres SBSYS-bruger-id'er.
+# Under _efter_oprettelse: de supplerende sagsbehandleres SBSYS-bruger-id'er,
+# der lægges på sagens adgangsliste (Personer).
 SUPPLERENDE = "supplerende_sagsbehandlere"
 
 # ELM: den fundne digitale mappe. Kun i payloaden (og hashen) — der sendes intet.

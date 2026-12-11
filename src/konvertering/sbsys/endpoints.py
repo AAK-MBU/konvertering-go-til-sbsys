@@ -64,13 +64,12 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
     # intet statusfelt. Den saettes bagefter med SagsStatusModel
     # {SagsStatusID, Kommentar}. Fra SBSYS' OpenAPI-beskrivelse 16-11-2026.
     "opdater_sagsstatus": Operation("PUT", "/api/sag/{sag_id}/status", (200, 204)),  # [s]
-    # Supplerende sagsbehandlere (11-12-2026). CORE-API'et (ANDEN vaert,
-    # SBSYS_CORE_BASE_URL) — rapporter/coreapi-spec-prod.json. Krop:
-    # {"sagId": int, "brugerId": int}, ét kald pr. person.
-    "hent_sekundaere_sagsbehandlere": Operation(
-        "GET", "/api/sag/{sag_id}/sekundaersagsbehandler", (200, 204)),              # [s]
-    "tilfoej_sekundaer_sagsbehandler": Operation(
-        "POST", "/api/sag/{sag_id}/sekundaersagsbehandler", (200, 201, 204)),        # [s]
+    # Sagens adgangsliste (SecuritySetDto): Brugere = "Personer", Sikker-
+    # hedsgrupper = "Grupper". PUT ERSTATTER hele listen — hent, flet, send
+    # alt tilbage. Prøvet i prod 11-12-2026 (sag 1): {"Id": n} i Brugere er
+    # nok, eksisterende personer og grupper bevares, sættets id er uændret.
+    "hent_adgangsliste": Operation("GET", "/api/sag/{sag_id}/securityset", (200,)),     # [v]
+    "opdater_adgangsliste": Operation("PUT", "/api/sag/{sag_id}/securityset", (200, 204)),  # [v]
     "soeg_person":      Operation("POST", "/api/person/search", (200,)),          # [k]
     "soeg_firma":       Operation("POST", "/api/firma/search", (200,)),           # [k]
     "soeg_bruger":      Operation("POST", "/api/bruger/search", (200,)),          # [k]

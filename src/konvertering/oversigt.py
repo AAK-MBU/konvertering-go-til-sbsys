@@ -23,8 +23,8 @@ REGLER = {
     "sagsbehandler_ukendt": "sagsbehandler sat til MBU Systemkonto",
     "tilbudsfelt_udeladt": "felt på indsats ikke overført",
     "opretter_ukendt": "dokumentets opretter sat til MBU Systemkonto",
-    "supplerende_ukendt": "supplerende sagsbehandler findes ikke i SBSYS - ikke tilføjet",
-    "supplerende_ikke_sat": "supplerende sagsbehandlere ikke sat",
+    "supplerende_ukendt": "supplerende sagsbehandler fra GO findes ikke i SBSYS - ikke på adgangslisten",
+    "supplerende_ikke_sat": "supplerende sagsbehandlere ikke sat på adgangslisten",
 }
 
 KOLONNER = ["GO-sagsnummer", "Sagstype", "SBSYS-sagsnummer", "SBSYS-sags-id", "Bølge",

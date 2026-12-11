@@ -944,71 +944,82 @@ def test_supplerende_azer_fra_raa_json():
     assert supplerende_azer({}) == []
 
 
-class CoreKlient:
-    def __init__(self, findes=(), fejler=False):
-        self.log: list[dict[str, Any]] = []
-        self.findes = list(findes)
-        self.fejler = fejler
+class AdgangsKlient(Klient):
+    """Som Klient, plus sagens adgangsliste (GET/PUT /api/sag/{id}/securityset)."""
+
+    def __init__(self, personer=(), put_fejler=False):
+        super().__init__()
+        self.liste = {"Id": 2611, "Brugere": [{"Id": p, "Navn": "x"} for p in personer],
+                      "Sikkerhedsgrupper": [{"Id": 5039, "Navn": "g", "Brugere": [{"Id": 1}]}]}
+        self.put_fejler = put_fejler
 
     def kald(self, metode, sti, **kw):
-        self.log.append({"metode": metode, "sti": sti, **kw})
-        if self.fejler:
-            raise PermanentFejl("HTTP 400", http_status=400)
-        if metode == "GET":
-            return SimpleNamespace(status=200, korrelations_id="k",
-                                   krop=[{"id": i} for i in self.findes])
-        return SimpleNamespace(status=200, korrelations_id="k", krop={"id": kw["json"]["brugerId"]})
+        if sti.endswith("/securityset"):
+            self.log.append({"metode": metode, "sti": sti, **kw})
+            if metode == "GET":
+                return SimpleNamespace(status=200, korrelations_id="k",
+                                       krop=json.loads(json.dumps(self.liste)))
+            if self.put_fejler:
+                raise PermanentFejl("HTTP 400", http_status=400)
+            self.liste = kw["json"]
+            return SimpleNamespace(status=200, korrelations_id="k", krop=kw["json"])
+        return super().kald(metode, sti, **kw)
 
 
-def _supplerende_loader(core, brugere: dict[str, int]):
-    loader, afviste = _loader(Klient())
-    loader.k.core_klient = core
+def _supplerende_loader(klient, brugere: dict[str, int]):
+    loader, afviste = _loader(klient)
     loader._brugere.bruger_id = lambda az: brugere.get(az)
     return loader, afviste
 
 
-def test_supplerende_tilfoejes_efter_oprettelsen_uden_ansvarlig_og_eksisterende():
-    core = CoreKlient(findes=[31])
-    loader, afviste = _supplerende_loader(core, {"az1": 30, "az2": 31, "az3": 19})
+def _adgang(klient):
+    return [c for c in klient.log if c["sti"].endswith("/securityset")]
+
+
+def test_supplerende_saettes_paa_adgangslisten_og_resten_bevares():
+    klient = AdgangsKlient(personer=[31])
+    loader, afviste = _supplerende_loader(klient, {"az1": 30, "az2": 31, "az3": 19})
     sag = _sag(supplerende=["az1", "az2", "az3"])         # az3 = sagens ansvarlig (19)
     p = loader.payload(sag)
     assert p["_efter_oprettelse"]["supplerende_sagsbehandlere"] == [30, 31]
     loader.send(sag, p)
-    poster = [c for c in core.log if c["metode"] == "POST"]
-    assert [c["json"] for c in poster] == [{"sagId": 1001, "brugerId": 30}], "31 fandtes"
-    assert poster[0]["sti"] == "/api/sag/1001/sekundaersagsbehandler"
+    put = [c for c in _adgang(klient) if c["metode"] == "PUT"]
+    assert len(put) == 1 and put[0]["sti"] == "/api/sag/1001/securityset"
+    assert [b["Id"] for b in klient.liste["Brugere"]] == [31, 30], "31 stod der, 30 tilføjet"
+    assert klient.liste["Id"] == 2611 and klient.liste["Sikkerhedsgrupper"][0]["Id"] == 5039
     assert afviste == []
 
 
+def test_ingen_put_naar_alle_allerede_staar_paa_listen():
+    klient = AdgangsKlient(personer=[30])
+    loader, _ = _supplerende_loader(klient, {"az1": 30})
+    sag = _sag(supplerende=["az1"])
+    loader.send(sag, loader.payload(sag))
+    assert [c["metode"] for c in _adgang(klient)] == ["GET"]
+
+
 def test_ukendt_supplerende_springes_over_med_advarsel():
-    core = CoreKlient()
-    loader, afviste = _supplerende_loader(core, {"az1": 30})
+    klient = AdgangsKlient()
+    loader, afviste = _supplerende_loader(klient, {"az1": 30})
     sag = _sag(supplerende=["az1", "azukendt"])
     loader.send(sag, loader.payload(sag))
-    assert [c["json"]["brugerId"] for c in core.log if c["metode"] == "POST"] == [30]
+    assert [b["Id"] for b in klient.liste["Brugere"]] == [30]
     assert any("supplerende_ukendt" in a for a in afviste)
 
 
-def test_fejl_i_core_api_afviser_ikke_sagen():
-    loader, afviste = _supplerende_loader(CoreKlient(fejler=True), {"az1": 30})
+def test_fejl_paa_adgangslisten_afviser_ikke_sagen():
+    loader, afviste = _supplerende_loader(AdgangsKlient(put_fejler=True), {"az1": 30})
     sag = _sag(supplerende=["az1"])
     sbsys_id, _ = loader.send(sag, loader.payload(sag))
     assert sbsys_id == "1001"
     assert any("supplerende_ikke_sat" in a for a in afviste)
 
 
-def test_uden_core_api_afvises_sagen_foer_oprettelsen():
-    from konvertering.sbsys.errors import ValideringsFejl
-    loader, _ = _supplerende_loader(None, {"az1": 30})
-    with pytest.raises(ValideringsFejl):
-        loader.payload(_sag(supplerende=["az1"]))
-
-
-def test_ingen_supplerende_ingen_kald_til_core():
-    core = CoreKlient()
-    loader, _ = _supplerende_loader(core, {})
+def test_ingen_supplerende_ingen_kald_til_adgangslisten():
+    klient = AdgangsKlient()
+    loader, _ = _supplerende_loader(klient, {})
     sag = _sag()
     p = loader.payload(sag)
     assert "supplerende_sagsbehandlere" not in p.get("_efter_oprettelse", {})
     loader.send(sag, p)
-    assert core.log == []
+    assert _adgang(klient) == []
