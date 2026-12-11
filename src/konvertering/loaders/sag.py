@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -18,7 +20,7 @@ from ..sbsys.errors import (
     ValideringsFejl,
 )
 from .base import Loader, boelge_filter
-from .brugere import BrugerOpslag
+from .brugere import BrugerOpslag, find_az, logon
 from .elm import ELM, DigitalMapper
 
 TOM_AFDELING = "<tom>"
@@ -125,6 +127,24 @@ def sagstitel(raekke: dict[str, Any]) -> str:
     return (raekke.get("titel") or "").strip() or "Uden titel"
 
 
+def supplerende_azer(raekke: dict[str, Any]) -> list[str]:
+    """GO's SupplerendeSagsbehandlere ("az1|az2") -> AZ-identer, i GO's
+    rækkefølge og uden dubletter (11-12-2026). Læses af raa_json, der har
+    hele GO-rækken, så stg.sag ikke behøver en kolonne til det."""
+    try:
+        go = json.loads(raekke.get("raa_json") or "{}").get("SupplerendeSagsbehandlere")
+    except (TypeError, ValueError):
+        return []
+    ud: list[str] = []
+    for del_ in re.split(r"[|;,]", str(go or "")):
+        if not del_.strip():
+            continue
+        az = find_az(del_) or logon(del_)
+        if az and az not in ud:
+            ud.append(az)
+    return ud
+
+
 class SagLoader(Loader[Sag]):
     arbejdsliste = "stg.v_sager_til_indlaesning"
     objekt_type = Objekttype.SAG
@@ -194,6 +214,7 @@ class SagLoader(Loader[Sag]):
             bevaring=m.slaa_op("bevaring", raekke.get("bevaring_go"), paakraevet=False),
             primaer_part_noegle=raekke.get("primaer_part_noegle"),
             part_valgfri=organisering(raekke) in PART_VALGFRI,
+            supplerende=supplerende_azer(raekke),
         )
 
     def _byg_elm(self, raekke: dict[str, Any]) -> Sag:
@@ -276,6 +297,8 @@ class SagLoader(Loader[Sag]):
         kommentar = sagskommentar(objekt.go_sagsnummer, objekt.oprettet_dato)
         if kommentar:
             efter["kommentar"] = kommentar
+        if objekt.supplerende:
+            efter[SUPPLERENDE] = self._supplerende_ider(objekt)
         if objekt.status:
             # Kommentaren sendes altid: en status kan have RequireComments
             # (SagsStatusDto), og saa afviser SBSYS skiftet uden. Passiv er
@@ -338,6 +361,9 @@ class SagLoader(Loader[Sag]):
         # Kommentaren foerst: en lukket status kan spaerre for redigering.
         if efter.get("kommentar"):
             self._saet_kommentar(objekt, sbsys_id, efter["kommentar"])
+        # Før status: en lukket sag kan være spærret for ændringer.
+        if objekt.supplerende:
+            self._saet_supplerende(objekt, sbsys_id, efter.get(SUPPLERENDE) or [])
         if efter.get("status"):
             self._saet_status(objekt, sbsys_id, efter["status"])
         return sbsys_id, sbsys_nummer
@@ -430,6 +456,70 @@ class SagLoader(Loader[Sag]):
                 f"sat: {maskér(str(fejl))}",
                 felt="kommentar", vaerdi=objekt.go_sagsnummer,
             )
+
+    def _supplerende_ider(self, objekt: Sag) -> list[int]:
+        """De supplerende sagsbehandlere der findes som SBSYS-brugere, uden
+        sagens egen sagsbehandler. Kun opslag (read-only), så de også ses i
+        dry-run og --vis-payload. Uden core-API'et kan de ikke sættes, og
+        så afvises sagen FØR oprettelsen frem for at mangle dem bagefter."""
+        if getattr(self.k, "core_klient", None) is None:
+            raise ValideringsFejl(
+                "Sagen har supplerende sagsbehandlere, men SBSYS_CORE_BASE_URL er "
+                "ikke sat - de kan ikke tilføjes", regel="core_api_mangler",
+                felt="supplerende")
+        ider: list[int] = []
+        for az in objekt.supplerende:
+            bruger_id = self._brugere.bruger_id(az)
+            if bruger_id is not None and str(bruger_id) != str(objekt.ansvarlig) \
+                    and bruger_id not in ider:
+                ider.append(bruger_id)
+        return ider
+
+    def _saet_supplerende(self, objekt: Sag, sbsys_id: str, ider: list[int]) -> None:
+        """Tilføj de supplerende sagsbehandlere der ikke allerede står på sagen
+        (core-API'et, 11-12-2026). Som kommentar og status: en fejl afviser
+        IKKE sagen — den findes, og en dublet er værre end en manglende
+        supplerende sagsbehandler. Advarsler i konv.afvist:
+        'supplerende_ukendt' (ikke en SBSYS-bruger) og 'supplerende_ikke_sat'."""
+        noegle = objekt.kilde_noegle
+        ukendte = [az for az in objekt.supplerende if self._brugere.bruger_id(az) is None]
+        for az in ukendte:
+            self._afvis(noegle, "supplerende_ukendt", "advarsel",
+                        "En supplerende sagsbehandler fra GO findes ikke som bruger i "
+                        "SBSYS - ikke tilføjet", felt="supplerende", vaerdi=az)
+        if ukendte:
+            log.warning("Sag %s: %d supplerende sagsbehandler(e) findes ikke i SBSYS",
+                        kort_noegle(noegle), len(ukendte))
+        if not ider:
+            return
+        e = self.k.endpoints
+        kontekst = {"objekt_type": "sag", "kilde_noegle": noegle}
+        try:
+            hent = e.operation("hent_sekundaere_sagsbehandlere", sag_id=sbsys_id)
+            svar = self.k.core_klient.kald(hent.metode, hent.sti,
+                                           operation="hent_sekundaere_sagsbehandlere",
+                                           forventede_status=hent.forventede_status,
+                                           kontekst=kontekst)
+            findes = {int(b[n]) for b in (svar.krop if isinstance(svar.krop, list) else [])
+                      if isinstance(b, dict) for n in ("Id", "id") if b.get(n) is not None}
+            tilfoej = e.operation("tilfoej_sekundaer_sagsbehandler", sag_id=sbsys_id)
+            nye = [i for i in ider if i not in findes]
+            for bruger_id in nye:
+                self.k.core_klient.kald(
+                    tilfoej.metode, tilfoej.sti, operation="tilfoej_sekundaer_sagsbehandler",
+                    json={"sagId": int(sbsys_id), "brugerId": int(bruger_id)},
+                    forventede_status=tilfoej.forventede_status, kontekst=kontekst)
+            log.info("Sag %s (id=%s): %d supplerende sagsbehandler(e) tilføjet, %d fandtes",
+                     kort_noegle(noegle), sbsys_id, len(nye), len(ider) - len(nye))
+        except (VaertsnavnFejl, CertifikatFejl):
+            raise
+        except (PermanentFejl, ForbigaaendeFejl) as fejl:
+            log.warning("Sag %s oprettet (id=%s), men supplerende sagsbehandlere kunne "
+                        "ikke sættes: %s", kort_noegle(noegle), sbsys_id, maskér(str(fejl)))
+            self._afvis(noegle, "supplerende_ikke_sat", "advarsel",
+                        f"Sagen er oprettet i SBSYS (id={sbsys_id}), men de supplerende "
+                        f"sagsbehandlere blev ikke sat: {maskér(str(fejl))}",
+                        felt="supplerende", vaerdi=None)
 
     def _saet_status(self, objekt: Sag, sbsys_id: str, krop: dict[str, Any]) -> None:
         """PUT /api/sag/{id}/status. Fejler den, afvises sagen IKKE.
@@ -678,6 +768,8 @@ class SagLoader(Loader[Sag]):
 # med vilje: SBSYS har ingen felter der starter med en, saa den kan aldrig
 # kollidere med et rigtigt felt — og send() fjerner den foer kaldet.
 EFTER_OPRETTELSE = "_efter_oprettelse"
+# Under _efter_oprettelse: de supplerende sagsbehandleres SBSYS-bruger-id'er.
+SUPPLERENDE = "supplerende_sagsbehandlere"
 
 # ELM: den fundne digitale mappe. Kun i payloaden (og hashen) — der sendes intet.
 DIGITAL_MAPPE = "_digital_mappe"

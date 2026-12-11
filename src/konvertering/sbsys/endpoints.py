@@ -64,6 +64,13 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
     # intet statusfelt. Den saettes bagefter med SagsStatusModel
     # {SagsStatusID, Kommentar}. Fra SBSYS' OpenAPI-beskrivelse 16-11-2026.
     "opdater_sagsstatus": Operation("PUT", "/api/sag/{sag_id}/status", (200, 204)),  # [s]
+    # Supplerende sagsbehandlere (11-12-2026). CORE-API'et (ANDEN vaert,
+    # SBSYS_CORE_BASE_URL) — rapporter/coreapi-spec-prod.json. Krop:
+    # {"sagId": int, "brugerId": int}, ét kald pr. person.
+    "hent_sekundaere_sagsbehandlere": Operation(
+        "GET", "/api/sag/{sag_id}/sekundaersagsbehandler", (200, 204)),              # [s]
+    "tilfoej_sekundaer_sagsbehandler": Operation(
+        "POST", "/api/sag/{sag_id}/sekundaersagsbehandler", (200, 201, 204)),        # [s]
     "soeg_person":      Operation("POST", "/api/person/search", (200,)),          # [k]
     "soeg_firma":       Operation("POST", "/api/firma/search", (200,)),           # [k]
     "soeg_bruger":      Operation("POST", "/api/bruger/search", (200,)),          # [k]

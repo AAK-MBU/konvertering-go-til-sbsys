@@ -72,6 +72,9 @@ class Sag(KanoniskObjekt):
     # ELM (30-11-2026): ingen sag oprettes — barnets eksisterende digitale
     # mappe på denne institution findes i stedet. None = ikke en ELM-række.
     elm_institution: str | None = None
+    # GO's SupplerendeSagsbehandlere ("az1|az2") som AZ-identer (11-12-2026).
+    # Sættes efter oprettelsen via core-API'et; ukendte springes over.
+    supplerende: list[str] = Field(default_factory=list)
 
     @property
     def objekttype(self) -> Objekttype:

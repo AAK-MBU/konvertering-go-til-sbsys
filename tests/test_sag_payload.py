@@ -932,3 +932,83 @@ def test_systemkontoen_falder_tilbage_paa_me():
     k = SimpleNamespace(endpoints=Endpoints(), klient=BrugerKlient([]),
                         settings=SimpleNamespace(sbsys=SimpleNamespace(brugernavn="ukendt")))
     assert BrugerOpslag(k).systemkonto() == 542
+
+
+# --- supplerende sagsbehandlere via core-API'et (11-12-2026) --------------
+
+def test_supplerende_azer_fra_raa_json():
+    from konvertering.loaders.sag import supplerende_azer
+    raa = json.dumps({"SupplerendeSagsbehandlere": "AZ12345| az67890 |AAK\\az12345|"})
+    assert supplerende_azer({"raa_json": raa}) == ["az12345", "az67890"]
+    assert supplerende_azer({"raa_json": json.dumps({"SupplerendeSagsbehandlere": None})}) == []
+    assert supplerende_azer({}) == []
+
+
+class CoreKlient:
+    def __init__(self, findes=(), fejler=False):
+        self.log: list[dict[str, Any]] = []
+        self.findes = list(findes)
+        self.fejler = fejler
+
+    def kald(self, metode, sti, **kw):
+        self.log.append({"metode": metode, "sti": sti, **kw})
+        if self.fejler:
+            raise PermanentFejl("HTTP 400", http_status=400)
+        if metode == "GET":
+            return SimpleNamespace(status=200, korrelations_id="k",
+                                   krop=[{"id": i} for i in self.findes])
+        return SimpleNamespace(status=200, korrelations_id="k", krop={"id": kw["json"]["brugerId"]})
+
+
+def _supplerende_loader(core, brugere: dict[str, int]):
+    loader, afviste = _loader(Klient())
+    loader.k.core_klient = core
+    loader._brugere.bruger_id = lambda az: brugere.get(az)
+    return loader, afviste
+
+
+def test_supplerende_tilfoejes_efter_oprettelsen_uden_ansvarlig_og_eksisterende():
+    core = CoreKlient(findes=[31])
+    loader, afviste = _supplerende_loader(core, {"az1": 30, "az2": 31, "az3": 19})
+    sag = _sag(supplerende=["az1", "az2", "az3"])         # az3 = sagens ansvarlig (19)
+    p = loader.payload(sag)
+    assert p["_efter_oprettelse"]["supplerende_sagsbehandlere"] == [30, 31]
+    loader.send(sag, p)
+    poster = [c for c in core.log if c["metode"] == "POST"]
+    assert [c["json"] for c in poster] == [{"sagId": 1001, "brugerId": 30}], "31 fandtes"
+    assert poster[0]["sti"] == "/api/sag/1001/sekundaersagsbehandler"
+    assert afviste == []
+
+
+def test_ukendt_supplerende_springes_over_med_advarsel():
+    core = CoreKlient()
+    loader, afviste = _supplerende_loader(core, {"az1": 30})
+    sag = _sag(supplerende=["az1", "azukendt"])
+    loader.send(sag, loader.payload(sag))
+    assert [c["json"]["brugerId"] for c in core.log if c["metode"] == "POST"] == [30]
+    assert any("supplerende_ukendt" in a for a in afviste)
+
+
+def test_fejl_i_core_api_afviser_ikke_sagen():
+    loader, afviste = _supplerende_loader(CoreKlient(fejler=True), {"az1": 30})
+    sag = _sag(supplerende=["az1"])
+    sbsys_id, _ = loader.send(sag, loader.payload(sag))
+    assert sbsys_id == "1001"
+    assert any("supplerende_ikke_sat" in a for a in afviste)
+
+
+def test_uden_core_api_afvises_sagen_foer_oprettelsen():
+    from konvertering.sbsys.errors import ValideringsFejl
+    loader, _ = _supplerende_loader(None, {"az1": 30})
+    with pytest.raises(ValideringsFejl):
+        loader.payload(_sag(supplerende=["az1"]))
+
+
+def test_ingen_supplerende_ingen_kald_til_core():
+    core = CoreKlient()
+    loader, _ = _supplerende_loader(core, {})
+    sag = _sag()
+    p = loader.payload(sag)
+    assert "supplerende_sagsbehandlere" not in p.get("_efter_oprettelse", {})
+    loader.send(sag, p)
+    assert core.log == []
