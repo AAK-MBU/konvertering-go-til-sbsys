@@ -435,15 +435,38 @@ class SagLoader(Loader[Sag]):
             raise PermanentFejl("Personen kunne ikke oprettes: SBSIP afviste CPR'ets "
                                 "format (406)", http_status=406,
                                 korrelations_id=svar.korrelations_id)
-        part_id = _foerste(svar.krop, "id", "Id", "partId", "PartId", "ID")
+        # Svaret er en LISTE med personen ([{...}], prod 11-12-2026) - ikke et
+        # objekt. Id'et og det CPR personen faktisk har, står i den.
+        person = svar.krop
+        if isinstance(person, list):
+            person = next((p for p in person if isinstance(p, dict)), None)
+        part_id = _foerste(person, "Id", "id", "partId", "PartId", "ID")
+        nyt_cpr = _foerste(person, "CprNummer", "cprNummer", "Cpr", "cpr")
+        go_cpr = cpr
+        if nyt_cpr and _cifre(str(nyt_cpr)) != _cifre(cpr):
+            # Barnet har fået et nyt CPR-nummer (prod 11-12-2026): GO har det
+            # gamle, Serviceplatformen kender det nye, og SBSYS har personen
+            # under det nye. Sagen oprettes med personen - som SBSYS selv gør
+            # ("har fået et nyt cpr nummer og tilføjes derfor automatisk") -
+            # og det nye nummer bruges fremover, også til genfindingen.
+            cpr = _formatér_nummer(_cifre(str(nyt_cpr)), False)
+            self._part_nummer[objekt.kilde_noegle] = (cpr, False)
+            log.warning("Sag %s: barnet har fået et nyt CPR-nummer - sagen oprettes med "
+                        "personen under det nye", kort_noegle(objekt.kilde_noegle))
+            self._afvis(objekt.kilde_noegle, "cpr_skiftet", "advarsel",
+                        "GO's CPR-nummer er forældet: barnet har fået et nyt CPR-nummer. "
+                        "Sagen er oprettet med personen under det nye nummer.",
+                        felt="cpr", vaerdi=None)
         if not part_id:
-            # Svaret skal indeholde id'et (oplyst 01-12-2026). Gør det ikke,
-            # findes personen nu i SBSYS, og en ny søgning giver id'et.
-            self._part_cache.pop(cpr.replace("-", ""), None)
-            self._part_cache.pop(cpr, None)
+            # Intet id i svaret: personen findes nu i SBSYS, og en ny
+            # søgning (på det CPR personen faktisk har) giver id'et.
+            for n in (cpr, _cifre(cpr)):
+                self._part_cache.pop(n, None)
             part_id = self._slaa_part_op(cpr, False)
-        # Næste sag på samme barn i kørslen skal ikke oprette igen.
-        self._part_cache[cpr.replace("-", "")] = int(part_id)
+        # Næste sag på samme barn i kørslen skal ikke oprette igen - under
+        # både GO's (gamle) og det faktiske nummer.
+        for n in {_cifre(go_cpr), _cifre(cpr)}:
+            self._part_cache[n] = int(part_id)
         log.info("Sag %s: personen er oprettet/opdateret i SBSYS via SBSIP (PartId %s)",
                  kort_noegle(objekt.kilde_noegle), part_id)
         return int(part_id)
@@ -807,6 +830,10 @@ DIGITAL_MAPPE = "_digital_mappe"
 
 # Kommentaren paa statusskiftet efter oprettelsen. Ses i sagens statushistorik.
 STATUSKOMMENTAR = "Status overført ved konvertering fra GetOrganized"
+
+
+def _cifre(nummer: str) -> str:
+    return "".join(c for c in nummer if c.isdigit())
 
 
 def _formatér_nummer(nummer: str, er_firma: bool) -> str:

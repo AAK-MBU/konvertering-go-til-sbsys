@@ -25,6 +25,7 @@ REGLER = {
     "opretter_ukendt": "dokumentets opretter sat til MBU Systemkonto",
     "supplerende_ukendt": "supplerende sagsbehandler fra GO findes ikke i SBSYS - ikke på adgangslisten",
     "supplerende_ikke_sat": "supplerende sagsbehandlere ikke sat på adgangslisten",
+    "cpr_skiftet": "barnet har fået nyt CPR-nummer - sagen oprettet med det nye",
     # Afvisninger (11-12-2026): vises kun mens dokumentet/indsatsen IKKE er
     # overført - lykkes en genkørsel, forsvinder bemærkningen.
     "krypteret_mail": "dokument er en krypteret mail - kan ikke overføres til SBSYS",
@@ -40,7 +41,7 @@ REGLER = {
 # SBSYS' egne afvisninger har kun én regel ('sbsys_afviste'); teksten afgør
 # hvilken. Kun mønstre der aldrig rummer persondata - beskrivelsen selv kan
 # (fx mailens emne) og vises derfor ALDRIG i oversigten.
-_SBSYS_GRUNDE = """
+SBSYS_GRUNDE = """
 CASE WHEN a.regel = 'sbsys_afviste' AND a.beskrivelse LIKE N'%krypteret mail%'
      THEN 'krypteret_mail' ELSE a.regel END"""
 
@@ -95,7 +96,7 @@ SELECT COALESCE(
                                          n.SagsId COLLATE DATABASE_DEFAULT)
          END, a.kilde_noegle) AS sag_noegle,
        -- Pr. objekt, ikke pr. række: en genkørsel skriver samme advarsel igen.
-       {_SBSYS_GRUNDE} AS regel, COUNT(DISTINCT a.objekt_type + ':' + a.kilde_noegle) AS antal
+       {SBSYS_GRUNDE} AS regel, COUNT(DISTINCT a.objekt_type + ':' + a.kilde_noegle) AS antal
 FROM   konv.afvist a
 LEFT   JOIN konv.id_map m
        ON m.objekt_type = a.objekt_type AND m.kilde_noegle = a.kilde_noegle
@@ -114,7 +115,7 @@ GROUP  BY COALESCE(
            WHEN 'indsats' THEN LEFT(a.kilde_noegle, CHARINDEX('|', a.kilde_noegle + '|') - 1)
            WHEN 'dokument' THEN COALESCE(d.SagsId COLLATE DATABASE_DEFAULT,
                                          n.SagsId COLLATE DATABASE_DEFAULT)
-         END, a.kilde_noegle), {_SBSYS_GRUNDE}
+         END, a.kilde_noegle), {SBSYS_GRUNDE}
 """
 
 

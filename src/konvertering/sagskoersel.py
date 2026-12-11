@@ -68,6 +68,18 @@ _REDEGJORT = """
            AND m.status IN ('loaded', 'skipped', 'manual')
     WHERE  i.sag_noegle = ?
 """
+# Hvorfor blev noget på sagen afvist i DENNE kørsel? Kun regelnavne - aldrig
+# beskrivelsen, der kan rumme persondata (11-12-2026: workitemet sagde kun
+# "1 afvist", og grunden skulle graves frem i konv.afvist).
+_AARSAGER = """
+    SELECT {grund} AS regel, COUNT(DISTINCT a.objekt_type + ':' + a.kilde_noegle) AS antal
+    FROM   konv.afvist a
+    WHERE  a.run_id = ? AND a.alvorlighed = 'blok'
+      AND (a.kilde_noegle = ?
+           OR a.kilde_noegle IN (SELECT d.kilde_noegle FROM stg.dokument d WHERE d.sag_noegle = ?)
+           OR a.kilde_noegle LIKE ? + '|%')
+    GROUP  BY {grund}
+"""
 # Trinnet hvis 'udeladt' (bevidst ignorer, aldrig i id_map) tæller med.
 _TRIN_FOR = {"dokumenter": "dokument", "indsatser": "indsats"}
 
@@ -88,6 +100,8 @@ class SagsResultat:
     # None = ikke tjekket (dry-run, sagen ikke indlæst, eller intet forventet).
     forventet: dict[str, int] | None = None
     redegjort: dict[str, int] = field(default_factory=dict)
+    # Afvisningernes regler i denne kørsel: {"fil_mangler": 1}.
+    aarsager: dict[str, int] = field(default_factory=dict)
 
     @property
     def afvigelser(self) -> list[str]:
@@ -138,6 +152,11 @@ class SagsResultat:
             return f"sagen er ikke indlæst (status: {self.sag_status or 'ingen'})"
         dele = [f"{t}: {r.afvist} afvist, {r.fejlet} fejlet"
                 for t, r in self.trin.items() if r.afvist or r.fejlet]
+        if self.aarsager:
+            from collections import Counter
+
+            from .oversigt import bemaerkninger
+            dele.append(f"årsag: {bemaerkninger(Counter(self.aarsager))}")
         if self.skjulte_dokumenter:
             dele.append(f"{self.skjulte_dokumenter} dokument(er) uden brugbar fil")
         dele.extend(self.afvigelser)
@@ -214,6 +233,8 @@ class SagsKoersel:
 
         if forventet and not res.dry_run:
             self._tael_efter(res, forventet)
+        if not res.dry_run and any(r.afvist or r.fejlet for r in res.trin.values()):
+            self._find_aarsager(res)
 
         if res.afvigelser:
             log.warning("Sag: antallet passer ikke - %s", "; ".join(res.afvigelser))
@@ -223,6 +244,18 @@ class SagsKoersel:
             log.info("Sag: %s%s", res.opsummering(),
                      " — FÆRDIG" if res.faerdig else f" — IKKE færdig: {res.grund()}")
         return res
+
+    def _find_aarsager(self, res: SagsResultat) -> None:
+        from .oversigt import SBSYS_GRUNDE
+        run_id = getattr(self.k, "run_id", None)
+        if run_id is None:
+            return
+        n = res.sag_noegle
+        try:
+            for r in self.k.db.hent_alle(_AARSAGER.format(grund=SBSYS_GRUNDE), run_id, n, n, n):
+                res.aarsager[str(r["regel"])] = int(r["antal"])
+        except Exception as e:  # noqa: BLE001 - grunden er en bekvemmelighed, ikke et krav
+            log.debug("Afvisningernes regler kunne ikke hentes: %s", e)
 
     def _tael_efter(self, res: SagsResultat, forventet: dict[str, Any]) -> None:
         res.forventet = {slags: int(forventet.get(slags) or 0) for slags in _TRIN_FOR}

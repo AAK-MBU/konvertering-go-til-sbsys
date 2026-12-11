@@ -166,3 +166,22 @@ def test_sbsys_afvisning_logges_med_grunden(caplog):
 
     assert r.fejlet == 1
     assert "Behandler skal derfor medsendes" in caplog.text
+
+
+def test_valideringsfejl_under_send_er_en_afvisning_ikke_et_nedbrud():
+    """11-12-2026: en part der ikke kunne findes efter SBSIP rejste en
+    ValideringsFejl fra send(). Den slap ud og stoppede workerens session."""
+    from konvertering.sbsys.errors import ValideringsFejl
+
+    loader = _loader(set())
+
+    def afvis(objekt, payload):
+        if objekt.kilde_noegle == "d001":
+            raise ValideringsFejl("CPR findes ikke i SBSYS", regel="part_ikke_i_sbsys")
+        return f"sbsys-{objekt.kilde_noegle}", None
+
+    loader.send = afvis  # type: ignore[method-assign]
+    r = _koer(loader, ["d001", "d002"])
+    assert (r.afvist, r.indlaest) == (1, 1), "den næste kører videre"
+    assert loader.k.idmap.fejlede == ["d001"]
+    assert any("part_ikke_i_sbsys" in a for a in loader.afviste)

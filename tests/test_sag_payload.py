@@ -1086,3 +1086,32 @@ def test_laas_der_ikke_kan_tages_er_forbigaaende():
     s = _sag()
     with pytest.raises(ForbigaaendeFejl):
         loader.send(s, loader.payload(s))
+
+
+# --- SBSIP svarer med en liste; barnet kan have fået nyt CPR (11-12-2026) ----
+
+def test_sbsip_svar_som_liste_giver_id_uden_ny_soegning():
+    klient = _uden_person(Klient())
+    loader, afviste = _loader(klient)
+    loader.k.sbsip_klient = Gateway(krop=[{"Id": 4242, "CprNummer": "010101-1234"}])
+    s = _sag()
+    loader.send(s, loader.payload(s))
+    opret = next(x for x in klient.log if x["sti"].endswith("/sag/template"))["json"]
+    assert opret["PrimaryPart"]["PartId"] == 4242
+    assert afviste == [], "samme CPR: ingen advarsel"
+
+
+def test_barn_med_nyt_cpr_oprettes_med_det_nye_og_advarsel_uden_cpr():
+    klient = _uden_person(Klient())
+    loader, afviste = _loader(klient)
+    loader.k.sbsip_klient = Gateway(krop=[{"Id": 4242, "CprNummer": "020202-5678"}])
+    s = _sag()
+    loader.send(s, loader.payload(s))
+    opret = next(x for x in klient.log if x["sti"].endswith("/sag/template"))["json"]
+    assert opret["PrimaryPart"]["PartId"] == 4242
+    assert loader._part_nummer[s.kilde_noegle] == ("020202-5678", False), "genfinding på det nye"
+    assert loader._part_cache["0101011234"] == 4242 and loader._part_cache["0202025678"] == 4242
+    advarsel = [a for a in afviste if "cpr_skiftet" in a]
+    assert advarsel and not any("0101011234" in str(x) or "0202025678" in str(x)
+                                or "010101-1234" in str(x) or "020202-5678" in str(x)
+                                for a in advarsel for x in a)

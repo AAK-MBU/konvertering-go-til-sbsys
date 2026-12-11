@@ -265,6 +265,16 @@ class Loader(ABC, Generic[T]):
             # alle andre — ikke en grund til at stoppe resten af bølgen.
             self._fil_fejl(e, kilde_noegle, raekke, r)
             return
+        except ValideringsFejl as e:
+            # Også en afvisning når den opstår under send() - fx en part der
+            # stadig ikke kan findes efter SBSIP (11-12-2026). Før slap den
+            # ud som et nedbrud og stoppede workerens session.
+            log.warning("%s %s afvist: %s", self.objekt_type, ref, maskér(str(e))[:400])
+            self._afvis(kilde_noegle, e.regel, "blok", maskér(str(e)), e.felt, e.vaerdi,
+                        boelge=self._boelge(raekke))
+            self.k.idmap.markér_fejlet(self.objekt_type, kilde_noegle, maskér(str(e)))
+            r.afvist += 1
+            return
         except PermanentFejl as e:
             # Sig HVORFOR med det samme. Uden linjen viste kørslen kun
             # "fejlet=1", og grunden skulle graves frem med konv status.

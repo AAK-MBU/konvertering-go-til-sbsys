@@ -38,7 +38,6 @@ import httpx
 from automation_server_client import (  # type: ignore[import-not-found]
     AutomationServer,
     Credential,
-    WorkItemError,
     Workqueue,
 )
 
@@ -46,6 +45,7 @@ from konvertering import boelge
 from konvertering.app import byg_kontekst, opsaet_logging
 from konvertering.config import Settings
 from konvertering.db import Database
+from konvertering.hashing import maskér
 from konvertering.idmap import afslut_run, opret_run
 from konvertering.sagskoersel import (
     AFVENTER_BRUGER,
@@ -209,6 +209,10 @@ async def populate_one(workqueue: Workqueue, settings: Settings, noegle: str) ->
     log.info("Lagde én sag i køen: %s", reference)
 
 
+# Så mange fejlede workitems i træk, og det er opsætningen - ikke sagerne.
+MAKS_FEJL_I_TRAEK = 5
+
+
 async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boelge: str) -> None:
     db = Database(settings.db)
     valgt_boelge = boelge.valider(db, valgt_boelge)
@@ -221,7 +225,7 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
     kontekst = byg_kontekst(settings, run_id, valgt_boelge)
     # Én pr. worker: opslag (katalog, brugere, mapper) bygges kun én gang.
     koersel = SagsKoersel(kontekst)
-    faerdige = ufaerdige = 0
+    faerdige = ufaerdige = fejlede = fejl_i_traek = 0
 
     try:
         nr = 0
@@ -233,7 +237,10 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
             with item:
                 sag_noegle = item.data.get("sag_noegle")
                 if not sag_noegle:
-                    raise WorkItemError("workitem mangler sag_noegle")
+                    fejlede += 1
+                    item.fail("workitem mangler sag_noegle")
+                    log.error("===== Workitem %d: slut — FEJLET: mangler sag_noegle =====", nr)
+                    continue
                 try:
                     res = koersel.koer(str(sag_noegle), item.data.get("forventet"))
                 except (AutentifikationsFejl, VaertsnavnFejl, CertifikatFejl):
@@ -241,13 +248,28 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
                     # sagens data. Stop sessionen frem for at brænde resten
                     # af køen af på samme fejl.
                     raise
-                except KonverteringsFejl as e:
+                except Exception as e:
                     # Den rene KonverteringsFejl er "mange filer i træk
-                    # mangler" = forkert KONV_FIL_ROD: også opsætning. Alle
-                    # underklasser (PermanentFejl m.fl.) er sagens egne.
+                    # mangler" = forkert KONV_FIL_ROD: også opsætning.
                     if type(e) is KonverteringsFejl:
                         raise
-                    raise WorkItemError(str(e)) from e
+                    # Alt andet er DENNE sags fejl: workitemet fejler, og
+                    # workeren fortsætter med det næste (11-12-2026 - før
+                    # stoppede én sag hele sessionen). ATS-klienten sender
+                    # en fejl inde i 'with item' videre, så den fanges her.
+                    # Fejler mange i træk, er det ikke sagerne men opsætningen
+                    # (fx databasen væk): så stoppes sessionen alligevel.
+                    fejlede += 1
+                    fejl_i_traek += 1
+                    log.error("===== Workitem %d: slut — FEJLET: %s: %s =====", nr,
+                              type(e).__name__, maskér(str(e))[:300])
+                    item.fail(maskér(f"{type(e).__name__}: {e}")[:1000])
+                    if fejl_i_traek >= MAKS_FEJL_I_TRAEK:
+                        raise RuntimeError(
+                            f"{fejl_i_traek} workitems fejlede i træk - sessionen stoppes; "
+                            f"tjek opsætningen før resten af køen køres") from e
+                    continue
+                fejl_i_traek = 0
 
                 handling, tekst = workitem_udfald(res)
                 if handling == AFVENTER_BRUGER:
@@ -259,9 +281,10 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
                 log.info("===== Workitem %d: slut — %s =====", nr,
                          "afventer bruger" if handling == AFVENTER_BRUGER else "complete")
 
-        log.info("Session slut: %d workitems, %d complete, %d afventer bruger",
-                 nr, faerdige, ufaerdige)
-        afslut_run(db, run_id, "ok", f"færdige={faerdige} ufærdige={ufaerdige}")
+        log.info("Session slut: %d workitems, %d complete, %d afventer bruger, %d fejlet",
+                 nr, faerdige, ufaerdige, fejlede)
+        afslut_run(db, run_id, "ok",
+                   f"færdige={faerdige} ufærdige={ufaerdige} fejlede={fejlede}")
     except Exception as e:
         afslut_run(db, run_id, "fejlet", str(e)[:1000])
         raise

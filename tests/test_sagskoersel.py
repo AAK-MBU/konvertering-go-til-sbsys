@@ -295,3 +295,24 @@ def test_ingen_optaelling_i_dry_run_eller_uden_forventet():
     s2, _ = _koersel(Resultat(behandlet=1, indlaest=1))
     s2.k.db.hent_alle = s.k.db.hent_alle
     assert s2.koer("PPR-1").faerdig
+
+
+def test_afvisningens_aarsag_staar_i_workitemets_tekst():
+    """11-12-2026: "dokument: 1 afvist" sagde ikke hvorfor."""
+    s, _ = _koersel(Resultat(behandlet=1, indlaest=1),
+                    Resultat(behandlet=17, indlaest=16, afvist=1))
+    s.k.run_id = 7
+    kald = []
+
+    def hent_alle(sql, *p):
+        kald.append((sql, p))
+        return [{"regel": "fil_mangler", "antal": 1}]
+    s.k.db.hent_alle = hent_alle
+    res = s.koer("PPR-1")
+    assert "årsag: dokumentets fil findes ikke - ikke overført (1)" in res.grund()
+    sql, p = kald[0]
+    # Beskrivelsen bruges kun til at genkende en krypteret mail - aldrig som output.
+    import re
+    assert all(m.group(0).startswith("a.beskrivelse LIKE")
+               for m in re.finditer(r"a\.beskrivelse\s*\w*", sql)), "aldrig beskrivelsen ud"
+    assert p == (7, "PPR-1", "PPR-1", "PPR-1")
