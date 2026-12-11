@@ -36,6 +36,8 @@ from ..sbsys.errors import (
     ForbigaaendeFejl,
     KonverteringsFejl,
     PermanentFejl,
+    SbsysFejl,
+    SbsysUtilgaengelig,
     UdeladtMedVilje,
     VaertsnavnFejl,
     ValideringsFejl,
@@ -48,6 +50,10 @@ log = logging.getLogger(__name__)
 # kun så længe INGEN fil er fundet i kørslen: har bare én virket, er roden
 # rigtig, og resten er huller i leverancen som skal afvises enkeltvis.
 FIL_MANGLER_GRAENSE = 25
+
+# Så mange objekter i træk med serverfejl fra SBSYS (hvert efter alle
+# genforsøg), og SBSYS er nede - ikke data. Se _sbsys_svarede (11-12-2026).
+SBSYS_FEJL_GRAENSE = 20
 
 T = TypeVar("T", bound=KanoniskObjekt)
 
@@ -69,6 +75,10 @@ class Kontekst:
     sbsip_klient: SbsysKlient | None = None
     core_klient: SbsysKlient | None = None
     run_id: int | None = None
+    # Objekter i træk hvor SBSYS svarede med serverfejl - på tværs af sager,
+    # dokumenter og indsatser i denne worker. Nulstilles ved hvert svar fra
+    # SBSYS der ikke er en serverfejl.
+    sbsys_fejl_i_traek: int = 0
     # Udskriv payloaden i dry-run. Til gennemsyn før første rigtige kald.
     vis_payload: bool = False
     # None = kør på tværs af bølger (kun relevant i TEST).
@@ -283,6 +293,7 @@ class Loader(ABC, Generic[T]):
             self._afvis(kilde_noegle, "sbsys_afviste", "blok", maskér(str(e)),
                         boelge=self._boelge(raekke))
             r.fejlet += 1
+            self._sbsys_svarede(e)
             return
         except ForbigaaendeFejl as e:
             # Alle genforsøg er brugt. Objektet forbliver 'pending' og
@@ -291,6 +302,7 @@ class Loader(ABC, Generic[T]):
                         maskér(str(e))[:400])
             self.k.idmap.markér_fejlet(self.objekt_type, kilde_noegle, maskér(str(e)))
             r.fejlet += 1
+            self._sbsys_svarede(e)
             return
 
         self.k.idmap.markér_indlaest(self.objekt_type, kilde_noegle, sbsys_id, sbsys_nummer)
@@ -302,7 +314,29 @@ class Loader(ABC, Generic[T]):
                  self.objekt_type, ref, sbsys_id, sbsys_nummer or "-")
         self._fil_fundet = True
         self._manglende_filer_i_traek = 0
+        self._sbsys_svarede(None)
         r.indlaest += 1
+
+    def _sbsys_svarede(self, fejl: SbsysFejl | None) -> None:
+        """Tæl serverfejl i træk; stop når SBSYS tydeligvis er nede.
+
+        Et svar uden serverfejl - succes eller en 4xx, hvor SBSYS altså
+        svarer og vurderer data - nulstiller tælleren. En 5xx eller et
+        forbigående svigt (alle genforsøg brugt) tæller op. Grænsen er objekter,
+        ikke kald: hvert objekt er allerede forsøgt flere gange.
+        """
+        serverfejl = fejl is not None and (
+            isinstance(fejl, ForbigaaendeFejl) or (fejl.http_status or 0) >= 500)
+        if not serverfejl:
+            self.k.sbsys_fejl_i_traek = 0
+            return
+        self.k.sbsys_fejl_i_traek = getattr(self.k, "sbsys_fejl_i_traek", 0) + 1
+        if self.k.sbsys_fejl_i_traek >= SBSYS_FEJL_GRAENSE:
+            raise SbsysUtilgaengelig(
+                f"SBSYS har svaret med serverfejl på {self.k.sbsys_fejl_i_traek} objekter "
+                f"i træk (seneste: HTTP {fejl.http_status or '-'}). Kørslen stoppes - tjek "
+                f"SBSYS før resten køres. De fejlede objekter er 'failed' og kommer med "
+                f"ved næste kørsel.")
 
     # -- hjælpere -----------------------------------------------------
 

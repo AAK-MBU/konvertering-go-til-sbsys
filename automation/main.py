@@ -60,6 +60,7 @@ from konvertering.sbsys.errors import (
     AutentifikationsFejl,
     CertifikatFejl,
     KonverteringsFejl,
+    SbsysUtilgaengelig,
     VaertsnavnFejl,
 )
 
@@ -243,7 +244,8 @@ async def process_workqueue(workqueue: Workqueue, settings: Settings, valgt_boel
                     continue
                 try:
                     res = koersel.koer(str(sag_noegle), item.data.get("forventet"))
-                except (AutentifikationsFejl, VaertsnavnFejl, CertifikatFejl):
+                except (AutentifikationsFejl, VaertsnavnFejl, CertifikatFejl,
+                        SbsysUtilgaengelig):
                     # Fejl i opsætningen (login, vært, certifikat), ikke i
                     # sagens data. Stop sessionen frem for at brænde resten
                     # af køen af på samme fejl.

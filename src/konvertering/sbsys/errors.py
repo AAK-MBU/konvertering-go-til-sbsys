@@ -131,6 +131,13 @@ class AutentifikationsFejl(SbsysFejl):
     5.000 objekter af på en udløbet servicekonto."""
 
 
+class SbsysUtilgaengelig(KonverteringsFejl):
+    """SBSYS har svaret med serverfejl (5xx, timeout) på mange objekter i træk,
+    hvert efter alle genforsøg. Det er ikke data, men SBSYS: kørslen stoppes,
+    så resten af køen ikke blot markeres 'failed' én for én (11-12-2026:
+    alle uploads gav HTTP 500 fra ca. kl. 15)."""
+
+
 class ValideringsFejl(KonverteringsFejl):
     """Data opfylder ikke den kanoniske model, eller mangler mapping.
     Objektet når aldrig frem til SBSYS."""

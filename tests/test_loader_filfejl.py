@@ -185,3 +185,41 @@ def test_valideringsfejl_under_send_er_en_afvisning_ikke_et_nedbrud():
     assert (r.afvist, r.indlaest) == (1, 1), "den næste kører videre"
     assert loader.k.idmap.fejlede == ["d001"]
     assert any("part_ikke_i_sbsys" in a for a in loader.afviste)
+
+
+# --- SBSYS nede: stop i stedet for at markere alt 'failed' (11-12-2026) -----
+
+def _sbsys_svar(loader, svar):
+    """svar: dict kilde_noegle -> undtagelse (eller None = succes)."""
+    def send(objekt, payload):
+        if (e := svar.get(objekt.kilde_noegle)) is not None:
+            raise e
+        return f"sbsys-{objekt.kilde_noegle}", None
+    loader.send = send  # type: ignore[method-assign]
+
+
+def test_mange_serverfejl_i_traek_stopper_koerslen():
+    from konvertering.loaders.base import SBSYS_FEJL_GRAENSE
+    from konvertering.sbsys.errors import ForbigaaendeFejl, SbsysUtilgaengelig
+
+    loader = _loader(set())
+    noegler = [f"d{i:03}" for i in range(SBSYS_FEJL_GRAENSE + 5)]
+    _sbsys_svar(loader, {n: ForbigaaendeFejl("HTTP 500", http_status=500) for n in noegler})
+    with pytest.raises(SbsysUtilgaengelig):
+        _koer(loader, noegler)
+    assert len(loader.k.idmap.fejlede) == SBSYS_FEJL_GRAENSE, "stopper ved grænsen"
+
+
+def test_et_svar_imellem_nulstiller_taelleren():
+    from konvertering.loaders.base import SBSYS_FEJL_GRAENSE
+    from konvertering.sbsys.errors import ForbigaaendeFejl, PermanentFejl
+
+    loader = _loader(set())
+    n = SBSYS_FEJL_GRAENSE - 1
+    noegler = [f"a{i:03}" for i in range(n)] + ["ok", "bad"] + [f"b{i:03}" for i in range(n)]
+    svar = {k: ForbigaaendeFejl("HTTP 503", http_status=503) for k in noegler}
+    svar["ok"] = None                                             # succes nulstiller
+    svar["bad"] = PermanentFejl("HTTP 400 - data", http_status=400)  # 4xx: SBSYS svarer
+    _sbsys_svar(loader, svar)
+    r = _koer(loader, noegler)                                    # ingen undtagelse
+    assert r.indlaest == 1 and r.fejlet == 2 * n + 1
