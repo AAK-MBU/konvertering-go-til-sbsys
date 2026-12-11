@@ -31,7 +31,7 @@ def test_en_raekke_pr_sag_med_antal_og_bemaerkninger():
          {"sag_noegle": "PPR-1", "objekt_type": "indsats", "antal": 12}],
         [{"sag_noegle": "PPR-2", "regel": "sagsbehandler_ukendt", "antal": 2}])
     r = oversigt.hent(db)
-    assert [x["GO-sagsnummer"] for x in r] == ["PPR-1", "PPR-2"], "sorteret efter type"
+    assert [x["GO-sagsnummer"] for x in r] == ["PPR-1", "PPR-2"], "sorteret efter sagstype"
     assert (r[0]["Dokumenter"], r[0]["Indsatser"], r[0]["Bemærkninger"]) == (1, 12, "")
     assert r[1]["Bemærkninger"] == "sagsbehandler sat til MBU Systemkonto (2)"
 
@@ -62,3 +62,35 @@ def test_oversigten_afhaenger_ikke_af_stg():
     for sql in (oversigt._SAGER, oversigt._INDHOLD, oversigt._BEMAERKNINGER):
         assert "stg." not in sql
         assert "konv." in sql
+
+
+def test_sorteret_efter_boelge_sagstype_sbsys_nummer_og_dato():
+    from datetime import datetime
+    def r(go, b, t, nr, tid):
+        return {"GO-sagsnummer": go, "Bølge": b, "Sagstype": t, "SBSYS-sagsnummer": nr,
+                "Konverteret": tid}
+    raekker = [
+        r("e", "ppr", "Psykolog", "17.03-1", None),
+        r("d", "ppr", "ABA", "17.03-10", datetime(2026, 12, 9)),
+        r("c", "ppr", "ABA", "17.03-2", datetime(2026, 12, 10)),
+        r("b", "ppr", "ABA", "17.03-2", datetime(2026, 12, 9)),
+        r("a", "borgersager", "Zeta", "99", None),
+    ]
+    assert [x["GO-sagsnummer"] for x in sorted(raekker, key=oversigt.sorteringsnoegle)] \
+        == ["a", "b", "c", "d", "e"]
+
+
+def test_arket_har_filter_fed_overskrift_fast_raekke_og_bredder(tmp_path):
+    from datetime import datetime
+
+    import openpyxl
+    raekke = {k: "" for k in oversigt.KOLONNER}
+    raekke.update({"GO-sagsnummer": "PPR-2022-000001-001", "Bemærkninger": "x" * 200,
+                   "Dokumenter": 1, "Indsatser": 2, "Konverteret": datetime(2026, 12, 11, 9, 30)})
+    ark = openpyxl.load_workbook(oversigt.skriv([raekke], tmp_path / "o.xlsx")).active
+    assert ark.auto_filter.ref == "A1:I2"
+    assert ark.freeze_panes == "A2"
+    assert all(c.font.bold for c in ark[1])
+    assert ark.column_dimensions["A"].width == len("PPR-2022-000001-001") + 2
+    assert ark.column_dimensions["H"].width == oversigt.MAKS_BREDDE
+    assert ark["I2"].number_format == oversigt.DATOFORMAT

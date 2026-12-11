@@ -12,8 +12,9 @@ typer og antal. Bemærkningerne er regler og antal, ikke advarslernes tekst
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -124,7 +125,21 @@ def hent(db: Any, boelge: str | None = None, siden: date | None = None) -> list[
             "Bemærkninger": bemaerkninger(noter[noegle]),
             "Konverteret": s.get("konverteret"),
         })
-    return sorted(ud, key=lambda r: (r["Sagstype"], r["GO-sagsnummer"]))
+    return sorted(ud, key=sorteringsnoegle)
+
+
+def sorteringsnoegle(r: dict[str, Any]) -> tuple:
+    """Bølge, sagstype, SBSYS-sagsnummer (naturligt: -2 før -10), konverteret
+    (tom sidst) - alle stigende (11-12-2026)."""
+    tid = r.get("Konverteret")
+    return (str(r.get("Bølge") or "").casefold(), str(r.get("Sagstype") or "").casefold(),
+            _naturlig(str(r.get("SBSYS-sagsnummer") or "")),
+            (tid is None, tid or datetime.min), r.get("GO-sagsnummer") or "")
+
+
+def _naturlig(tekst: str) -> tuple:
+    return tuple((0, int(d), "") if d else (1, 0, t.casefold())
+                 for d, t in re.findall(r"(\d+)|(\D+)", tekst))
 
 
 def bemaerkninger(regler: Counter) -> str:
@@ -150,6 +165,7 @@ def som_bytes(raekker: list[dict[str, Any]]) -> bytes:
 def _bog(raekker: list[dict[str, Any]]) -> Any:
     import openpyxl
     from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
 
     bog = openpyxl.Workbook()
     ark = bog.active
@@ -157,10 +173,29 @@ def _bog(raekker: list[dict[str, Any]]) -> Any:
     ark.append(KOLONNER)
     for r in raekker:
         ark.append([r[k] for k in KOLONNER])
+    # Filter, fed overskrift, fast række 1, bredde efter indhold (11-12-2026).
+    # Rækkerne er allerede sorteret (sorteringsnoegle), så filen åbner sorteret.
+    ark.auto_filter.ref = ark.dimensions
     for c in ark[1]:
         c.font = Font(bold=True)
-    for bogstav, bredde in zip("ABCDEFGHI", (24, 26, 22, 14, 16, 12, 10, 50, 20), strict=True):
-        ark.column_dimensions[bogstav].width = bredde
     ark.freeze_panes = "A2"
-    ark.auto_filter.ref = ark.dimensions
+    datokolonne = KOLONNER.index("Konverteret") + 1
+    for raekke in ark.iter_rows(min_row=2, min_col=datokolonne, max_col=datokolonne):
+        raekke[0].number_format = DATOFORMAT
+    for i, kolonne in enumerate(ark.iter_cols(), start=1):
+        laengst = max(_bredde(c.value) for c in kolonne)
+        # +2 til filterpilen i overskriften; loft så Bemærkninger ikke bliver uendelig
+        ark.column_dimensions[get_column_letter(i)].width = min(laengst + 2, MAKS_BREDDE)
     return bog
+
+
+DATOFORMAT = "dd-mm-yyyy hh:mm"
+MAKS_BREDDE = 80
+
+
+def _bredde(v: Any) -> int:
+    if v is None:
+        return 0
+    if isinstance(v, datetime):
+        return len(DATOFORMAT)
+    return len(str(v))
