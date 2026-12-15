@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
+import time
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
@@ -233,6 +235,65 @@ class DokumentLoader(Loader[Dokument]):
                         f"Kladden er oprettet på sagen, men ikke knyttet til delforløb "
                         f"{delforloeb}: {maskér(str(fejl))}", felt="delforloeb")
 
+    def _proevet_foer(self, objekt: Dokument) -> bool:
+        post = self.k.idmap.hent(Objekttype.DOKUMENT, objekt.kilde_noegle)
+        return post is not None and post.forsoeg > 1
+
+    def _stop_usikker_kladde(self, objekt: Dokument) -> None:
+        """Endte et tidligere forsøg uvist, må kladden ikke bare sendes igen."""
+        raekke = self.k.db.hent_en(
+            """
+            SELECT COUNT(*) AS antal FROM konv.api_kald
+            WHERE  operation = 'opret_kladde'
+              AND  kilde_noegle = CAST(? AS VARCHAR(200))
+              AND  (http_status >= 500 OR http_status = 408 OR http_status IS NULL)
+            """, objekt.kilde_noegle)
+        if raekke and raekke["antal"]:
+            raise ValideringsFejl(
+                "Et tidligere forsøg endte med en fejl, og kladden kan være oprettet "
+                "alligevel. Se efter på sagen i SBSYS: findes den, så brug konv genskab",
+                regel="kladde_usikker", felt="kladde")
+
+    def _find_gemt(self, objekt: Dokument, sag_id: str, stoerrelse: int,
+                   delforloeb: int | None) -> tuple[str, str | None] | None:
+        """Er dokumentet gemt på sagen af et forsøg, der svarede med en fejl?
+
+        Samme navn, samme filstørrelse, og ikke et af dem vi selv har noteret.
+        Navnet alene er ikke nok: uden filen er dokumentet ikke helt gemt. Så
+        sendes det igen, og det halve nævnes i konv.afvist til oprydning.
+        """
+        op = self.k.endpoints.operation("hent_dokumenter", sag_id=sag_id)
+        svar = self.k.klient.kald(op.metode, op.sti, operation="hent_dokumenter",
+                                  forventede_status=op.forventede_status)
+        if not isinstance(svar.krop, list):
+            raise PermanentFejl("Sagens dokumenter kunne ikke læses - uvist om dokumentet "
+                                "er gemt, så det sendes ikke igen",
+                                korrelations_id=svar.korrelations_id)
+        titel = _ens(objekt.titel)
+        samme_navn = [r for r in svar.krop if isinstance(r, dict) and r.get("Id")
+                      and titel in (_ens(r.get("Navn")), _ens(r.get("DokumentNavn")))]
+        kendte = self.k.idmap.kendte_sbsys_id(
+            Objekttype.DOKUMENT, [str(r["Id"]) for r in samme_navn], "journaliseret")
+        ukendte = sorted((r for r in samme_navn if str(r["Id"]) not in kendte),
+                         key=lambda r: int(r["Id"]))
+        hele = [r for r in ukendte if any(
+            str(f.get("FileSizeInBytes")) == str(stoerrelse) for f in r.get("Filer") or [])]
+        valgt = hele[0] if hele else None
+        for r in ukendte:
+            if r is not valgt:
+                self._afvis(objekt.kilde_noegle, "dokument_mulig_dublet", "advarsel",
+                            f"Et forsøg der fejlede, har efterladt dokument-registrering "
+                            f"{r['Id']} på sagen", felt="dokument", vaerdi=str(r["Id"]))
+        if valgt is None:
+            return None
+        log.info("Dokument %s var gemt trods fejlen (id=%s) - genbruges, sendes ikke igen",
+                 kort_noegle(objekt.kilde_noegle), valgt["Id"])
+        if delforloeb is not None:
+            self._afvis(objekt.kilde_noegle, "delforloeb_usikkert", "advarsel",
+                        f"Dokumentet blev gemt trods en fejl (id={valgt['Id']}). Tjek at det "
+                        f"ligger i delforløb {delforloeb}", felt="delforloeb")
+        return str(valgt["Id"]), _beskriv("journaliseret", "DokumentID", valgt.get("DokumentID"))
+
     def send(self, objekt: Dokument, payload: dict[str, Any]) -> tuple[str, str | None]:
         sbsys_sag_id = self.k.idmap.sbsys_id(Objekttype.SAG, objekt.sag_noegle)
         if not sbsys_sag_id:
@@ -265,14 +326,42 @@ class DokumentLoader(Loader[Dokument]):
             op = self.k.endpoints.operation(navn, delforloeb_id=delforloeb)
         else:
             navn, op = "journaliser", self.k.endpoints.operation("journaliser")
-        svar = self.k.klient.kald(
-            op.metode, op.sti, operation=navn,
-            filer={"file": (objekt.fil_navn or resultat.sti.name, indhold,
-                            objekt.mime or resultat.mime or "application/octet-stream")},
-            data={"json": json.dumps(metadata, ensure_ascii=False)},
-            forventede_status=op.forventede_status,
-            kontekst={"objekt_type": "dokument", "kilde_noegle": objekt.kilde_noegle},
-        )
+        # Har vi prøvet før, kan dokumentet stå der allerede.
+        if self._proevet_foer(objekt):
+            if objekt.er_kladde:
+                self._stop_usikker_kladde(objekt)
+            elif fundet := self._find_gemt(objekt, sbsys_sag_id, len(indhold), delforloeb):
+                return fundet
+
+        def opret() -> Any:
+            return self.k.klient.kald(
+                op.metode, op.sti, operation=navn,
+                filer={"file": (objekt.fil_navn or resultat.sti.name, indhold,
+                                objekt.mime or resultat.mime or "application/octet-stream")},
+                data={"json": json.dumps(metadata, ensure_ascii=False)},
+                forventede_status=op.forventede_status,
+                kontekst={"objekt_type": "dokument", "kilde_noegle": objekt.kilde_noegle},
+                gensend_usikre=False,
+            )
+
+        forsoeg = 1
+        while True:
+            try:
+                svar = opret()
+                break
+            except ForbigaaendeFejl as fejl:
+                # SBSYS kan have gemt dokumentet, selv om svaret var en fejl.
+                # Slå op, FØR der sendes igen. Uden et svar (timeout) kan SBSYS
+                # stadig arbejde på det: så afgøres det først ved næste kørsel.
+                # Kladder kan ikke slås op, så de stopper med det samme.
+                if objekt.er_kladde or fejl.http_status is None:
+                    raise
+                _vent(forsoeg)
+                if fundet := self._find_gemt(objekt, sbsys_sag_id, len(indhold), delforloeb):
+                    return fundet
+                if forsoeg >= self.k.settings.sbsys.maks_forsoeg:
+                    raise
+                forsoeg += 1
         krop = svar.krop or {}
         # Både kladder og dokumenter har TO id'er: registreringens (på denne
         # sag) og det underliggende objekts. SBSYS arbejder med
@@ -310,6 +399,14 @@ class DokumentLoader(Loader[Dokument]):
 
 # ELM og Børneterapien: delforløbets id. Kun i payloaden og hashen; send() bruger det i stien.
 DELFORLOEB = "_delforloeb"
+
+
+def _ens(tekst: Any) -> str:
+    return " ".join(str(tekst or "").split())
+
+
+def _vent(forsoeg: int) -> None:
+    time.sleep(min(2.0 ** forsoeg, 60.0) * (0.5 + random.random() / 2))
 
 
 def _beskriv(art: str, felt: str, vaerdi: Any) -> str:

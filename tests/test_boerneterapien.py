@@ -55,7 +55,7 @@ def _loader(titler=TITLER, kodelister=None):
         db=SimpleNamespace(hent_en=lambda *_a: None, hent_alle=lambda *_a: [],
                            udfoer=lambda *_a: 1),
         kodelister=_kodelister() if kodelister is None else kodelister,
-        idmap=SimpleNamespace(sbsys_id=lambda *_a: "77"),
+        idmap=SimpleNamespace(hent=lambda *_a: None, sbsys_id=lambda *_a: "77"),
         filer=SimpleNamespace(
             undersoeg=lambda *_a, **_kw: SimpleNamespace(
                 status="ok", sti=SimpleNamespace(name="f.pdf"), besked=None, mime=None),

@@ -69,11 +69,16 @@ class IdMap:
         post = self.hent(objekt_type, kilde_noegle)
         return post.sbsys_id if post and post.status == "loaded" else None
 
-    def kendte_sbsys_id(self, objekt_type: Objekttype | str, sbsys_ider: list[str]) -> set[str]:
+    def kendte_sbsys_id(self, objekt_type: Objekttype | str, sbsys_ider: list[str],
+                        nummer_praefiks: str | None = None) -> set[str]:
         """Hvilke af disse SBSYS-id'er har konverteringen selv registreret?
 
         Bruges når et opslag i SBSYS finder flere ens objekter: dem vi
         kender, er allerede oprettet af os og kan ikke være det tabte.
+
+        ``nummer_praefiks``: kladder og journaliserede dokumenter nummereres
+        hver for sig i SBSYS, men er begge 'dokument' her. "journaliseret"
+        tager kun de journaliserede med.
         """
         if not sbsys_ider:
             return set()
@@ -83,10 +88,12 @@ class IdMap:
             SELECT sbsys_id FROM konv.id_map
             WHERE  kilde_system = CAST(? AS VARCHAR(20)) AND objekt_type = CAST(? AS VARCHAR(30))
               AND  sbsys_id IN ({pladser})
+              {"AND sbsys_nummer LIKE CAST(? AS VARCHAR(100)) + '%'" if nummer_praefiks else ""}
             """,
             self._kilde,
             str(objekt_type),
             *sbsys_ider,
+            *([nummer_praefiks] if nummer_praefiks else []),
         )
         return {str(r["sbsys_id"]) for r in raekker}
 

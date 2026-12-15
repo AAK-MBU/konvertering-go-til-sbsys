@@ -24,6 +24,9 @@ REGLER = {
     "tilbudsfelt_udeladt": "felt på indsats ikke overført",
     "opretter_ukendt": "dokumentets opretter sat til MBU Systemkonto",
     "supplerende_ukendt": "supplerende sagsbehandler fra GO findes ikke i SBSYS - ikke på adgangslisten",
+    "dokument_mulig_dublet": "et dokument kan ligge to gange på sagen",
+    "delforloeb_usikkert": "tjek at et dokument ligger i det rigtige delforløb",
+    "kladde_usikker": "kladde kan være oprettet trods en fejl - tjek sagen i SBSYS",
     "supplerende_ikke_sat": "supplerende sagsbehandlere ikke sat på adgangslisten",
     "cpr_skiftet": "barnet har fået nyt CPR-nummer - sagen oprettet med det nye",
     # Afvisninger (11-12-2026): vises kun mens dokumentet/indsatsen IKKE er

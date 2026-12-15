@@ -38,6 +38,9 @@ from .errors import (
 log = logging.getLogger(__name__)
 
 RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
+# Svar hvor SBSYS godt kan have gemt det sendte, før det gik galt. 425 og 429
+# er afvist på forhånd, så dem er det altid sikkert at sende igen.
+USIKKER_STATUS = RETRY_STATUS - {425, 429}
 
 
 @dataclass
@@ -127,7 +130,12 @@ class SbsysKlient:
         data: dict[str, Any] | None = None,
         forventede_status: tuple[int, ...] = (200, 201, 202, 204),
         kontekst: dict[str, Any] | None = None,
+        gensend_usikre: bool = True,
     ) -> Svar:
+        """``gensend_usikre=False`` til oprettelser: kaster ForbigaaendeFejl med
+        det samme, når det er uvist om SBSYS nåede at gemme. Kalderen skal så
+        slå op i SBSYS, før den sender igen. Uden det gav en HTTP 500 efter
+        gemningen to ens dokumenter (219 stk. fundet 15-12-2026)."""
         korrelations_id = f"{self._praefiks}-{uuid.uuid4().hex[:16]}"
         sidste_fejl: Exception | None = None
 
@@ -177,6 +185,8 @@ class SbsysKlient:
                         korrelations_id=korrelations_id,
                         krop=svar.text[:500],
                     )
+                    if not gensend_usikre and svar.status_code in USIKKER_STATUS:
+                        raise sidste_fejl
                     self._sov(forsoeg, svar.headers.get("Retry-After"))
                     continue
 
@@ -217,6 +227,10 @@ class SbsysKlient:
                 sidste_fejl = ForbigaaendeFejl(
                     f"{operation}: netværksfejl {e}", korrelations_id=korrelations_id
                 )
+                # Kom forbindelsen aldrig i stand, er intet sendt.
+                if not gensend_usikre and not isinstance(
+                        e, httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout):
+                    raise sidste_fejl from e
                 self._sov(forsoeg, None)
 
         assert sidste_fejl is not None

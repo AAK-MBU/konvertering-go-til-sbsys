@@ -299,7 +299,7 @@ def _dokumentloader(tmp_path, svar: dict):
             return SimpleNamespace(status=200, krop=svar, korrelations_id="k")
 
     k = SimpleNamespace(endpoints=Endpoints(), klient=K(),
-                        idmap=SimpleNamespace(sbsys_id=lambda *_: "183"),
+                        idmap=SimpleNamespace(hent=lambda *_a: None, sbsys_id=lambda *_: "183"),
                         filer=FilOpslag(FilIndstillinger(rod=tmp_path)))
     return DokumentLoader(k), sendt
 

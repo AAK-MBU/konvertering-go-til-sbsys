@@ -78,7 +78,7 @@ def _k(klient=None, kodelister=None, sag_id="437"):
                                 Opslag("Handleplaner/Meddelelsesbog", "map"),
                             ("elm_delforloeb", "skole|Visitation"):
                                 Opslag("Visitation og udredning", "map")}),
-                        idmap=SimpleNamespace(sbsys_id=lambda *_a: sag_id))
+                        idmap=SimpleNamespace(hent=lambda *_a: None, sbsys_id=lambda *_a: sag_id))
     return k, afviste
 
 
