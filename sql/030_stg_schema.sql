@@ -200,13 +200,15 @@ SELECT d.*, sm.sbsys_id AS sbsys_sag_id,
             + '|' + d.kilde_noegle AS VARCHAR(460)) AS raekkefoelge
 FROM   stg.dokument d
 JOIN   konv.id_map sm                       -- sagen SKAL være indlæst først
-       ON  sm.objekt_type = 'sag'
+       ON  sm.kilde_system = 'GO'     -- foerste kolonne i uq_id_map
+       AND sm.objekt_type = 'sag'
        AND sm.kilde_noegle = d.sag_noegle
        AND sm.status = 'loaded'
 LEFT   JOIN stg.sag s
        ON  s.kilde_noegle = d.sag_noegle
 LEFT   JOIN konv.id_map dm
-       ON  dm.objekt_type = 'dokument'
+       ON  dm.kilde_system = 'GO'     -- foerste kolonne i uq_id_map
+       AND dm.objekt_type = 'dokument'
        AND dm.kilde_noegle = d.kilde_noegle
 WHERE  (dm.id_map_id IS NULL OR dm.status IN ('pending', 'failed'))
   AND  ISNULL(d.fil_status, 'ok') = 'ok';
@@ -276,11 +278,13 @@ SELECT i.*, sm.sbsys_id AS sbsys_sag_id,
             + '|' + i.kilde_noegle AS VARCHAR(440)) AS raekkefoelge
 FROM   stg.indsats i
 JOIN   konv.id_map sm                       -- sagen SKAL vaere indlaest foerst
-       ON  sm.objekt_type  = 'sag'
+       ON  sm.kilde_system = 'GO'     -- foerste kolonne i uq_id_map
+       AND sm.objekt_type  = 'sag'
        AND sm.kilde_noegle = i.sag_noegle
        AND sm.status       = 'loaded'
 LEFT   JOIN konv.id_map im
-       ON  im.objekt_type  = 'indsats'
+       ON  im.kilde_system = 'GO'     -- foerste kolonne i uq_id_map
+       AND im.objekt_type  = 'indsats'
        AND im.kilde_noegle = i.kilde_noegle
 WHERE  im.id_map_id IS NULL
    OR  im.status IN ('pending', 'failed');
@@ -290,11 +294,13 @@ CREATE OR ALTER VIEW stg.v_notater_til_indlaesning AS
 SELECT n.*, sm.sbsys_id AS sbsys_sag_id
 FROM   stg.notat n
 JOIN   konv.id_map sm                       -- sagen SKAL vaere indlaest foerst
-       ON  sm.objekt_type  = 'sag'
+       ON  sm.kilde_system = 'GO'     -- foerste kolonne i uq_id_map
+       AND sm.objekt_type  = 'sag'
        AND sm.kilde_noegle = n.sag_noegle
        AND sm.status       = 'loaded'
 LEFT   JOIN konv.id_map nm
-       ON  nm.objekt_type  = 'notat'
+       ON  nm.kilde_system = 'GO'     -- foerste kolonne i uq_id_map
+       AND nm.objekt_type  = 'notat'
        AND nm.kilde_noegle = n.kilde_noegle
 WHERE  nm.id_map_id IS NULL
    OR  nm.status IN ('pending', 'failed');

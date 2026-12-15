@@ -138,7 +138,7 @@ def test_koer_for_sag_afgraenser_arbejdslisten_til_sagen():
     loader = L(SimpleNamespace(db=SimpleNamespace(hent_i_sider=hent_i_sider)))
     assert loader.koer_for_sag("PPR-1").behandlet == 0
     assert kald == {"kilde": "stg.v_dokumenter_til_indlaesning",
-                    "filtre": (" AND sag_noegle = ?",), "parametre": ("PPR-1",),
+                    "filtre": (" AND sag_noegle = CAST(? AS VARCHAR(200))",), "parametre": ("PPR-1",),
                     "noegle": "raekkefoelge"}
 
 
@@ -245,7 +245,7 @@ def test_forventede_antal_et_opslag_for_boelgen_eller_en_sag():
     assert forventede_antal(db, boelge="ppr") == {"PPR-1": {"dokumenter": 3, "indsatser": 2}}
     assert "boelge = ?" in kald[0][0] and kald[0][1] == ("ppr", "ppr")
     forventede_antal(db, sag_noegle="PPR-1")
-    assert "kilde_noegle = ?" in kald[1][0] and kald[1][1] == ("PPR-1", "PPR-1")
+    assert "kilde_noegle = CAST(? AS VARCHAR(200))" in kald[1][0] and kald[1][1] == ("PPR-1", "PPR-1")
 
 
 # --- optælling mod workitemets 'forventet' (11-12-2026) ---------------------

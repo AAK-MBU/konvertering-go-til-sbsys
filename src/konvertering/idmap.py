@@ -39,6 +39,11 @@ class IdMapPost:
 
 
 class IdMap:
+    """Nøglerne castes til VARCHAR i hver sætning (15-12-2026). pyodbc sender
+    al tekst som NVARCHAR, og mod en VARCHAR-kolonne kan SQL Server så ikke slå
+    direkte op i indekset: hvert opslag læste hele id_map (ca. 500 ms pr.
+    opdatering ved 180.000 rækker, og låste undervejs)."""
+
     def __init__(self, db: Database, kilde_system: str = "GO") -> None:
         self._db = db
         self._kilde = kilde_system
@@ -51,7 +56,8 @@ class IdMap:
             SELECT objekt_type, kilde_noegle, sbsys_id, sbsys_nummer,
                    payload_hash, status, forsoeg, boelge
             FROM   konv.id_map
-            WHERE  kilde_system = ? AND objekt_type = ? AND kilde_noegle = ?
+            WHERE  kilde_system = CAST(? AS VARCHAR(20)) AND objekt_type = CAST(? AS VARCHAR(30))
+              AND  kilde_noegle = CAST(? AS VARCHAR(200))
             """,
             self._kilde,
             str(objekt_type),
@@ -71,11 +77,12 @@ class IdMap:
         """
         if not sbsys_ider:
             return set()
-        pladser = ", ".join("?" for _ in sbsys_ider)
+        pladser = ", ".join("CAST(? AS VARCHAR(100))" for _ in sbsys_ider)
         raekker = self._db.hent_alle(
             f"""
             SELECT sbsys_id FROM konv.id_map
-            WHERE  kilde_system = ? AND objekt_type = ? AND sbsys_id IN ({pladser})
+            WHERE  kilde_system = CAST(? AS VARCHAR(20)) AND objekt_type = CAST(? AS VARCHAR(30))
+              AND  sbsys_id IN ({pladser})
             """,
             self._kilde,
             str(objekt_type),
@@ -106,7 +113,9 @@ class IdMap:
         self._db.udfoer(
             """
             MERGE konv.id_map WITH (HOLDLOCK) AS t
-            USING (SELECT ? AS kilde_system, ? AS objekt_type, ? AS kilde_noegle) AS s
+            USING (SELECT CAST(? AS VARCHAR(20)) AS kilde_system,
+                          CAST(? AS VARCHAR(30)) AS objekt_type,
+                          CAST(? AS VARCHAR(200)) AS kilde_noegle) AS s
               ON  t.kilde_system = s.kilde_system
               AND t.objekt_type  = s.objekt_type
               AND t.kilde_noegle = s.kilde_noegle
@@ -147,7 +156,8 @@ class IdMap:
             UPDATE konv.id_map
             SET    sbsys_id = ?, sbsys_nummer = ?, status = 'loaded',
                    sidste_fejl = NULL, opdateret = SYSUTCDATETIME()
-            WHERE  kilde_system = ? AND objekt_type = ? AND kilde_noegle = ?
+            WHERE  kilde_system = CAST(? AS VARCHAR(20)) AND objekt_type = CAST(? AS VARCHAR(30))
+              AND  kilde_noegle = CAST(? AS VARCHAR(200))
             """,
             sbsys_id,
             sbsys_nummer,
@@ -167,7 +177,8 @@ class IdMap:
             """
             UPDATE konv.id_map
             SET    status = ?, sidste_fejl = ?, opdateret = SYSUTCDATETIME()
-            WHERE  kilde_system = ? AND objekt_type = ? AND kilde_noegle = ?
+            WHERE  kilde_system = CAST(? AS VARCHAR(20)) AND objekt_type = CAST(? AS VARCHAR(30))
+              AND  kilde_noegle = CAST(? AS VARCHAR(200))
             """,
             "manual" if manuel else "failed",
             fejl[:2000],
@@ -183,7 +194,8 @@ class IdMap:
             """
             UPDATE konv.id_map
             SET    status = 'skipped', sidste_fejl = ?, opdateret = SYSUTCDATETIME()
-            WHERE  kilde_system = ? AND objekt_type = ? AND kilde_noegle = ?
+            WHERE  kilde_system = CAST(? AS VARCHAR(20)) AND objekt_type = CAST(? AS VARCHAR(30))
+              AND  kilde_noegle = CAST(? AS VARCHAR(200))
             """,
             aarsag[:2000],
             self._kilde,
@@ -216,7 +228,7 @@ class IdMap:
                 "for let, og konsekvensen er dubletter i SBSYS."
             )
 
-        hvor = ["kilde_system = ?"]
+        hvor = ["kilde_system = CAST(? AS VARCHAR(20))"]
         params: list[object] = [self._kilde]
 
         if objekt_type:
@@ -226,7 +238,7 @@ class IdMap:
             hvor.append("boelge = ?")
             params.append(boelge)
         if kilde_noegle:
-            hvor.append("kilde_noegle = ?")
+            hvor.append("kilde_noegle = CAST(? AS VARCHAR(200))")
             params.append(kilde_noegle)
         if status:
             hvor.append("status = ?")
@@ -364,7 +376,7 @@ def oprettede_objekter(
     Rækkefølgen er omvendt af oprettelsen: indsatser, notater og dokumenter
     før sagerne. Et barn kan ikke slettes efter sin forælder.
     """
-    hvor = ["kilde_system = ?", "status = 'loaded'", "sbsys_id IS NOT NULL",
+    hvor = ["kilde_system = CAST(? AS VARCHAR(20))", "status = 'loaded'", "sbsys_id IS NOT NULL",
             "sbsys_id <> ''"]
     params: list[object] = [kilde_system]
     if boelge:

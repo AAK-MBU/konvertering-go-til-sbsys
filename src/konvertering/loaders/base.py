@@ -201,7 +201,7 @@ class Loader(ABC, Generic[T]):
         """
         r = Resultat()
         for raekke in self.k.db.hent_i_sider(
-            self.arbejdsliste, " AND sag_noegle = ?",
+            self.arbejdsliste, " AND sag_noegle = CAST(? AS VARCHAR(200))",
             parametre=(sag_noegle,), noeglekolonne=self.sorteringskolonne,
         ):
             r.behandlet += 1
@@ -384,7 +384,8 @@ class Loader(ABC, Generic[T]):
             Objekttype.NOTAT: "stg.notat",
             Objekttype.INDSATS: "stg.indsats",
         }[self.objekt_type]
-        return self.k.db.hent_en(f"SELECT * FROM {tabel} WHERE kilde_noegle = ?", kilde_noegle)
+        return self.k.db.hent_en(
+            f"SELECT * FROM {tabel} WHERE kilde_noegle = CAST(? AS VARCHAR(200))", kilde_noegle)
 
     def _afvis(
         self,

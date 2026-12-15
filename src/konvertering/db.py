@@ -184,6 +184,9 @@ class Database:
         ud af viewet), og med OFFSET ville vi springe rækker over. Ved at gå
         frem efter nøgle rammer vi hver række præcis én gang — også selv om
         fejlede rækker bliver liggende i viewet.
+
+        CAST: alle nøglekolonner er VARCHAR, og parametre sendes som NVARCHAR.
+        Uden den kan indekset ikke bruges - se IdMap.
         """
         sidste = ""
         hentet = 0
@@ -196,7 +199,7 @@ class Database:
 
             raekker = self.hent_alle(
                 f"SELECT TOP {int(top)} * FROM {kilde} "
-                f"WHERE {noeglekolonne} > ?{hvor} "
+                f"WHERE {noeglekolonne} > CAST(? AS VARCHAR(460)){hvor} "
                 f"ORDER BY {noeglekolonne}",
                 sidste,
                 *parametre,

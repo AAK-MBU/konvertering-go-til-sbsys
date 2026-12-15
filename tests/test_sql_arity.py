@@ -267,3 +267,29 @@ def test_testdata_sletter_ikke_id_map():
     tekst = Path("sql/999_testdata.sql").read_text(encoding="utf-8")
     tekst = re.sub(r"/\*.*?\*/", "", tekst, flags=re.DOTALL)
     assert not re.search(r"DELETE\s+FROM\s+konv\.id_map", tekst, flags=re.IGNORECASE)
+
+
+# --- nøgleopslag skal kunne bruge indekset ---------------------------
+
+def test_noegler_sammenlignes_som_varchar():
+    """15-12-2026: pyodbc sender tekst som NVARCHAR. Mod en VARCHAR-kolonne
+    læste hvert opslag i id_map hele tabellen: ca. 1 sekund pr. dokument."""
+    import re
+    from pathlib import Path
+
+    fund = [f"{p}:{nr}" for mappe in ("src", "automation")
+            for p in Path(mappe).rglob("*.py")
+            for nr, linje in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+            if re.search(r"\b(kilde_noegle|sag_noegle|kilde_system)\s*(=|>)\s*\?", linje)]
+    assert not fund, f"brug CAST(? AS VARCHAR(200)): {fund}"
+
+
+def test_id_map_slaas_op_med_hele_noeglen_i_viewene():
+    """kilde_system er første kolonne i uq_id_map: uden den bruges indekset ikke."""
+    import re
+    from pathlib import Path
+
+    sql = Path("sql/030_stg_schema.sql").read_text(encoding="utf-8")
+    joins = re.findall(r"JOIN\s+konv\.id_map (\w+)[^\n]*\n\s*ON\s+([^\n]+)\n\s*AND\s+([^\n]+)", sql)
+    assert len(joins) >= 7
+    assert all(f"{alias}.kilde_system" in a + b for alias, a, b in joins), joins

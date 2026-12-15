@@ -70,7 +70,7 @@ def tjek(k: Any, graense: int | None = None) -> Counter:
     sager = k.db.hent_i_sider(SagLoader.arbejdsliste, filter_sql, parametre=params)
 
     def cpr_for(part_noegle: str) -> str | None:
-        r = k.db.hent_en("SELECT cpr FROM stg.part WHERE kilde_noegle = ? "
+        r = k.db.hent_en("SELECT cpr FROM stg.part WHERE kilde_noegle = CAST(? AS VARCHAR(200)) "
                          "AND part_type = 'person'", part_noegle)
         return ((r or {}).get("cpr") or "").strip() or None
 

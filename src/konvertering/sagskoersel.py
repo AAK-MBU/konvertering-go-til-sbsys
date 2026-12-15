@@ -38,10 +38,11 @@ _SKJULTE_DOKUMENTER = """
     SELECT COUNT(*) AS antal
     FROM   stg.dokument d
     LEFT   JOIN konv.id_map m
-           ON  m.objekt_type  = 'dokument'
+           ON  m.kilde_system = 'GO'
+           AND m.objekt_type  = 'dokument'
            AND m.kilde_noegle = d.kilde_noegle
            AND m.status       = 'loaded'
-    WHERE  d.sag_noegle = ?
+    WHERE  d.sag_noegle = CAST(? AS VARCHAR(200))
       AND  ISNULL(d.fil_status, 'ok') <> 'ok'
       AND  m.id_map_id IS NULL
 """
@@ -55,18 +56,20 @@ _REDEGJORT = """
     SELECT 'dokumenter' AS slags, COUNT(*) AS antal
     FROM   stg.dokument d
     JOIN   konv.id_map m
-           ON  m.objekt_type  = 'dokument'
+           ON  m.kilde_system = 'GO'
+           AND m.objekt_type  = 'dokument'
            AND m.kilde_noegle = d.kilde_noegle
            AND m.status IN ('loaded', 'skipped', 'manual')
-    WHERE  d.sag_noegle = ?
+    WHERE  d.sag_noegle = CAST(? AS VARCHAR(200))
     UNION ALL
     SELECT 'indsatser', COUNT(*)
     FROM   stg.indsats i
     JOIN   konv.id_map m
-           ON  m.objekt_type  = 'indsats'
+           ON  m.kilde_system = 'GO'
+           AND m.objekt_type  = 'indsats'
            AND m.kilde_noegle = i.kilde_noegle
            AND m.status IN ('loaded', 'skipped', 'manual')
-    WHERE  i.sag_noegle = ?
+    WHERE  i.sag_noegle = CAST(? AS VARCHAR(200))
 """
 # Hvorfor blev noget på sagen afvist i DENNE kørsel? Kun regelnavne - aldrig
 # beskrivelsen, der kan rumme persondata (11-12-2026: workitemet sagde kun
@@ -75,9 +78,10 @@ _AARSAGER = """
     SELECT {grund} AS regel, COUNT(DISTINCT a.objekt_type + ':' + a.kilde_noegle) AS antal
     FROM   konv.afvist a
     WHERE  a.run_id = ? AND a.alvorlighed = 'blok'
-      AND (a.kilde_noegle = ?
-           OR a.kilde_noegle IN (SELECT d.kilde_noegle FROM stg.dokument d WHERE d.sag_noegle = ?)
-           OR a.kilde_noegle LIKE ? + '|%')
+      AND (a.kilde_noegle = CAST(? AS VARCHAR(200))
+           OR a.kilde_noegle IN (SELECT d.kilde_noegle FROM stg.dokument d
+                                 WHERE d.sag_noegle = CAST(? AS VARCHAR(200)))
+           OR a.kilde_noegle LIKE CAST(? AS VARCHAR(200)) + '|%')
     GROUP  BY {grund}
 """
 # Trinnet hvis 'udeladt' (bevidst ignorer, aldrig i id_map) tæller med.
@@ -307,7 +311,7 @@ def forventede_antal(db: Any, *, boelge: str | None = None,
     """Antal dokumenter og indsatser i stg pr. sag — for en bølge eller én sag.
     Ét opslag for hele bølgen, ikke ét pr. sag."""
     if sag_noegle is not None:
-        filter_, param = "kilde_noegle = ?", sag_noegle
+        filter_, param = "kilde_noegle = CAST(? AS VARCHAR(200))", sag_noegle
     elif boelge is not None:
         filter_, param = "boelge = ?", boelge
     else:

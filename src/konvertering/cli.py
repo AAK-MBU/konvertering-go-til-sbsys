@@ -774,7 +774,7 @@ def _udfoer(args, settings: Settings) -> int:
                 SELECT objekt_type, boelge, status, sbsys_id, sbsys_nummer,
                        forsoeg, sidste_fejl, run_id, opdateret
                 FROM   konv.id_map
-                WHERE  kilde_noegle = ?
+                WHERE  kilde_noegle = CAST(? AS VARCHAR(200))
                 ORDER  BY objekt_type
                 """,
                 args.noegle,
@@ -1398,7 +1398,7 @@ def _gem_filstatus(db: Database, raekker: list[tuple]) -> None:
         return
     beroert = db.udfoer_mange(
         "UPDATE stg.dokument SET fil_status = ?, fil_stoerrelse = ?, "
-        "fil_sha256 = COALESCE(fil_sha256, ?), mime = ? WHERE kilde_noegle = ?",
+        "fil_sha256 = COALESCE(fil_sha256, ?), mime = ? WHERE kilde_noegle = CAST(? AS VARCHAR(200))",
         raekker,
     )
     if beroert != len(raekker):
@@ -1494,7 +1494,8 @@ def _load_sag_komplet(settings: Settings, args) -> int:
     nogensinde færdigt, så der gives 0 når intet blev afvist.
     """
     db = Database(settings.db)
-    raekke = db.hent_en("SELECT boelge FROM stg.sag WHERE kilde_noegle = ?", args.noegle)
+    raekke = db.hent_en(
+        "SELECT boelge FROM stg.sag WHERE kilde_noegle = CAST(? AS VARCHAR(200))", args.noegle)
     if raekke is None:
         log.error("Sagen %s findes ikke i stg.sag. Er extract kørt (og med den rigtige "
                   "--kilde)?", kort_noegle(args.noegle))

@@ -195,7 +195,7 @@ async def populate_one(workqueue: Workqueue, settings: Settings, noegle: str) ->
     db = Database(settings.db)
     try:
         raekke = db.hent_en("SELECT kilde_noegle, boelge, sagstype_go, status_go "
-                            "FROM stg.sag WHERE kilde_noegle = ?", noegle)
+                            "FROM stg.sag WHERE kilde_noegle = CAST(? AS VARCHAR(200))", noegle)
         forventet = forventede_antal(db, sag_noegle=noegle) if raekke else {}
     finally:
         db.luk()

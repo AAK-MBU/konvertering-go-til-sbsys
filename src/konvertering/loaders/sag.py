@@ -244,7 +244,8 @@ class SagLoader(Loader[Sag]):
             raise ValideringsFejl("ELM-rækken har intet CPR - mappen kan ikke findes",
                                   regel="mangler_part", felt="primaer_part_noegle")
         raekke = self.k.db.hent_en(
-            "SELECT cpr FROM stg.part WHERE kilde_noegle = ?", objekt.primaer_part_noegle)
+            "SELECT cpr FROM stg.part WHERE kilde_noegle = CAST(? AS VARCHAR(200))",
+            objekt.primaer_part_noegle)
         cpr = ((raekke or {}).get("cpr") or "").strip()
         if not cpr:
             raise ValideringsFejl("ELM-rækkens CPR findes ikke i stg.part",
@@ -622,7 +623,7 @@ class SagLoader(Loader[Sag]):
             )
 
         raekke = self.k.db.hent_en(
-            "SELECT part_type, cpr, cvr, navn FROM stg.part WHERE kilde_noegle = ?",
+            "SELECT part_type, cpr, cvr, navn FROM stg.part WHERE kilde_noegle = CAST(? AS VARCHAR(200))",
             objekt.primaer_part_noegle,
         )
         if not raekke:
