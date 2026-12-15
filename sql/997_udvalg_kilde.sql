@@ -16,8 +16,9 @@
 
   TEST_ABA_SAGS_ID (én sag) virker stadig; begge kan bruges paa én gang.
 
-  Hele sagstyper (10-12-2026): UDVALG_SAGSPROFILER=ABA tager ALLE PPR-sager
-  af den type. Kommasepareret for flere.
+  Hele sagstyper (10-12-2026): UDVALG_SAGSPROFILER=ABA tager ALLE PPR- og
+  BOR-sager af den type. Kommasepareret for flere. Boerneterapien (15-12-2026):
+  UDVALG_SAGSPROFILER=MBU Sund Børneterapien
 
   Med: sagerne, deres kontakter (parter), foranstaltningsdata, dokumenter
        (inkl. kladder), deres checksummer, journalnotater og workflows.
@@ -49,17 +50,17 @@ INTO   udvalg.Ider
 FROM   STRING_SPLIT(N'$(TEST_SAGS_IDER|)' + N',' + N'$(TEST_ABA_SAGS_ID|)', N',')
 WHERE  LTRIM(RTRIM(value)) <> N'';
 
-/* ELLER hele sagstyper (10-12-2026): konverteringen tages én PPR-sagstype ad
+/* ELLER hele sagstyper (10-12-2026): konverteringen tages én sagstype ad
    gangen. UDVALG_SAGSPROFILER i .env, kommasepareret, fx
 
       UDVALG_SAGSPROFILER=ABA
 
-   tager ALLE PPR-sager med den Sagsprofil (Cases.Sagsprofil). Kan kombineres
+   tager ALLE PPR- og BOR-sager med den Sagsprofil (Cases.Sagsprofil). Kan kombineres
    med TEST_SAGS_IDER. */
 INSERT INTO udvalg.Ider (id)
 SELECT DISTINCT CAST(c.GOSagsID AS NVARCHAR(36)) COLLATE DATABASE_DEFAULT
 FROM   GOStaging.dbo.Cases AS c
-WHERE  c.Organisering = N'PPR'
+WHERE  c.Organisering IN (N'PPR', N'BOR')
   AND  c.Sagsprofil COLLATE DATABASE_DEFAULT IN (
            SELECT LTRIM(RTRIM(value)) COLLATE DATABASE_DEFAULT
            FROM   STRING_SPLIT(N'$(UDVALG_SAGSPROFILER|)', N',')

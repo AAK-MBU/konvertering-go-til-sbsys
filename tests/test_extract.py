@@ -6,8 +6,8 @@ testdumpet 16-11-2026, og de må ikke glide tilbage:
 * Foranstaltningsdata.Fra/Til er tekst i formatet dd-mm-aaaa, og serveren
   er us_english (mdy). Uden en eksplicit stil bliver 05-03-2021 lydløst
   til 3. maj — en forkert periode på en indsats, ikke en fejl.
-* Filstien er <SagsId>/<DokumentID>.<endelse>. Mappestruktur er tom for
-  alle dokumenter, og ScpFolder har '/GO_Files/' foran, som ville give
+* Filstien er <SagsId>/<DokumentID>.<endelse>. Mappestruktur indgår
+  ikke i stien, og ScpFolder har '/GO_Files/' foran, som ville give
   ...\\GO_Files\\GO_Files\\... med roden sat til sharet.
 """
 
@@ -51,7 +51,7 @@ def test_tom_fra_og_til_bliver_null_ikke_1900():
 def test_dokumentstien_bygges_af_sagsid_og_dokumentid():
     kode = _kode()
     assert "d.[SagsId] + N'/' + CONVERT(NVARCHAR(20), d.[DokumentID])" in kode
-    assert "[Mappestruktur]" not in kode, "Mappestruktur er tom i dumpet og må ikke indgå i stien"
+    assert "[Mappestruktur]" not in kode, "Mappestruktur må ikke indgå i stien"
 
 
 def _sammenstoedende_strenge(sql: str) -> list[str]:

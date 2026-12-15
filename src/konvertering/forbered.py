@@ -44,8 +44,10 @@ class Kilde:
 #   tilbudsfeltvaerdi  <GO-kolonne>|<GO-værdi>  -> SBSYS-valgmulighed
 #   elm_delforloeb     <mappetype>|<GO-undermappe> -> delforløbets navn i SBSYS
 # Se src/konvertering/tilbudsfelter.py og src/konvertering/loaders/elm.py.
+#   boerneterapi_delforloeb  <GO-mappe> -> delforløbets navn i SBSYS
 #   udelad_sag         GOSagsID -> handling ignorer: sagen konverteres ikke
-HAANDHOLDTE = frozenset({"tilbudsfelt", "tilbudsfeltvaerdi", "elm_delforloeb", "udelad_sag"})
+HAANDHOLDTE = frozenset({"tilbudsfelt", "tilbudsfeltvaerdi", "elm_delforloeb", "udelad_sag",
+                         "boerneterapi_delforloeb"})
 
 # GO's kolonnenavne ender på _go; det er bevidst, så man kan se hvilken
 # side af mapningen man står på, når man læser en SELECT.

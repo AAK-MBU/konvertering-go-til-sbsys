@@ -536,7 +536,7 @@ def test_udvalg_kan_tage_hele_sagstyper():
     sql = Path("sql/997_udvalg_kilde.sql").read_text(encoding="utf-8")
     assert sql.count("$(UDVALG_SAGSPROFILER|)") == 1
     blok = sql[sql.index("INSERT INTO udvalg.Ider"):]
-    assert "c.Organisering = N'PPR'" in blok and "c.Sagsprofil" in blok
+    assert "c.Organisering IN (N'PPR', N'BOR')" in blok and "c.Sagsprofil" in blok
 
 
 def test_udvalg_variabel_laeses_fra_env_men_ikke_hemmeligheder(monkeypatch):

@@ -112,16 +112,28 @@ COMMIT;
   uge 3-5 og klub/special/SDT uge 6. Omraadet alene kan derfor ikke
   afgoere boelgen for ELM — der skal enheden med.
 
-  Derfor to trin, begge gennem map.kodeliste, saa forretningen kan rette
+  Derfor flere trin, alle gennem map.kodeliste, saa forretningen kan rette
   dem uden en kodeaendring.
 */
+
+/* Uden boelge_sagsprofil ville Boerneterapien lydloest havne i boelgen
+   borgersager. Stop i stedet; sagerne staar saa uden boelge og kan ikke
+   koeres. (15-12-2026) */
+IF EXISTS (SELECT 1 FROM stg.sag WHERE organisering_go = N'BOR')
+   AND NOT EXISTS (SELECT 1 FROM map.kodeliste
+                   WHERE liste = 'boelge_sagsprofil' AND gyldig = 1
+                     AND handling = 'map' AND sbsys_vaerdi IS NOT NULL)
+BEGIN
+    RAISERROR('Kodelisten boelge_sagsprofil er ikke indlaest. Koer konv mapping load, og koer extract igen.', 16, 1);
+    RETURN;
+END
+
 UPDATE s
 SET    boelge = map.fn_slaa_op('boelge', s.organisering_go)
 FROM   stg.sag AS s;
 
 /* Trin 2: enheden kan overskrive omraadet. ELM's seks boelger adskilles
-   paa skole/dagtilbud/klub, og Boerneterapien er en selvstaendig boelge
-   uden en egen Organisering-vaerdi — samme problem, derfor én liste.
+   paa skole/dagtilbud/klub.
 
    Enheden for en ELM-sag staar i Skolenavn, DagtilbudNavn eller
    Institutionsnavn, alt efter hvad sagen handler om. Foerste ikke-tomme
@@ -141,6 +153,15 @@ CROSS  APPLY (
         s.afdeling_go)
 ) AS k
 WHERE  map.fn_slaa_op('boelge_enhed', k.enhed) IS NOT NULL;
+
+/* Trin 3: en sagsprofil kan have sin egen boelge (15-12-2026). Boerneterapien
+   er BOR i GO, men koeres for sig og er IKKE med i boelgen borgersager.
+   Profilen og ikke enheden: enheden er skolens navn, hvis sagen har et.
+   Sidst, saa den vinder. */
+UPDATE s
+SET    boelge = map.fn_slaa_op('boelge_sagsprofil', s.sagstype_go)
+FROM   stg.sag AS s
+WHERE  map.fn_slaa_op('boelge_sagsprofil', s.sagstype_go) IS NOT NULL;
 
 /* Fail-fast: en boelgekode der ikke findes i konv.boelge er en stavefejl
    i kodelisten. Uden det her ville den give nul raekker, nul fejl og en
@@ -288,8 +309,9 @@ SELECT
            <SagsId>/<DokumentID>.<endelse>
        Bekraeftet 16-11-2026 mod testdumpet: mappen hedder sagens GOSagsID
        (fx PPR-2015-123456-001), og filen hedder dokument-id'et med
-       endelsen fra GO's oprindelige filnavn. Mappestruktur er tom for alle
-       dokumenter og bruges ikke.
+       endelsen fra GO's oprindelige filnavn. Mappestruktur
+       indgaar ikke i stien; den er GO's mappe paa sagen og laeses af
+       raa_json (Boerneterapien, 15-12-2026).
 
        Overloebsmapper (<SagsId>_1, _2 ved over 1000 filer) og endelsens
        store/smaa bogstaver haandteres af FilOpslag, ikke her: hvilken

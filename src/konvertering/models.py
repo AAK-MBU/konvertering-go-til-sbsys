@@ -152,6 +152,9 @@ class Dokument(KanoniskObjekt):
     # ELM (30-11-2026): GO-sagens navn = undermappen, der afgør delforløbet i
     # barnets digitale mappe. None = ikke et ELM-dokument.
     elm_undermappe: str | None = None
+    # Børneterapien (15-12-2026): dokumentets mappe i GO, "" uden mappe.
+    # None = ikke et dokument fra Børneterapien.
+    terapi_mappe: str | None = None
     fil_sti: str | None = None
     fil_navn: str | None = None
     fil_stoerrelse: int | None = None

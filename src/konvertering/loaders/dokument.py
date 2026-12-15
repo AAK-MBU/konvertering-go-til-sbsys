@@ -32,6 +32,7 @@ from ..sbsys.errors import (
     ValideringsFejl,
 )
 from .base import Loader, boelge_filter
+from .boerneterapien import delforloeb_navn, go_mappe
 from .brugere import BrugerOpslag, find_az
 from .elm import ELM, DigitalMapper
 from .sag import TVUNGEN_SAGSBEHANDLER
@@ -115,6 +116,7 @@ class DokumentLoader(Loader[Dokument]):
             elm_undermappe=((raekke.get("sag_undermappe") or "").strip()
                             if (raekke.get("sag_organisering") or "").strip().upper() == ELM
                             else None),
+            terapi_mappe=go_mappe(raekke),
         )
 
     def _forfatter(self, raekke: dict[str, Any]) -> str | None:
@@ -163,6 +165,14 @@ class DokumentLoader(Loader[Dokument]):
                                       regel="dm_ikke_fundet", felt="sag")
             krop[DELFORLOEB] = self._mapper.delforloeb_id(
                 int(sag_id), objekt.elm_undermappe, self.k.kodelister)
+        elif objekt.terapi_mappe is not None:
+            # Børneterapien: GO-mappens delforløb på sagen (kun læsning).
+            sag_id = self.k.idmap.sbsys_id(Objekttype.SAG, objekt.sag_noegle)
+            if not sag_id:
+                raise ValideringsFejl("Sagen er ikke oprettet endnu",
+                                      regel="sag_ikke_oprettet", felt="sag")
+            krop[DELFORLOEB] = self._mapper.delforloeb_med_navn(
+                int(sag_id), delforloeb_navn(objekt.terapi_mappe, self.k.kodelister))
         return krop
 
     def _payload(self, objekt: Dokument) -> dict[str, Any]:
@@ -206,7 +216,7 @@ class DokumentLoader(Loader[Dokument]):
     def _tilknyt_kladde(self, objekt: Dokument, delforloeb: int, registrering_id: Any) -> None:
         """En kladde oprettes på sagen og knyttes BAGEFTER til delforløbet
         (POST /api/delforloeb/{id}/kladde). Fejler det, afvises kladden ikke —
-        den findes i mappen — men det står som advarsel i konv.afvist."""
+        den findes på sagen — men det står som advarsel i konv.afvist."""
         op = self.k.endpoints.operation("tilknyt_kladde_delforloeb", delforloeb_id=delforloeb)
         try:
             self.k.klient.kald(op.metode, op.sti, operation="tilknyt_kladde_delforloeb",
@@ -220,7 +230,7 @@ class DokumentLoader(Loader[Dokument]):
             log.warning("Kladde %s oprettet, men ikke knyttet til delforløbet: %s",
                         kort_noegle(objekt.kilde_noegle), maskér(str(fejl)))
             self._afvis(objekt.kilde_noegle, "kladde_uden_delforloeb", "advarsel",
-                        f"Kladden er oprettet i mappen, men ikke knyttet til delforløb "
+                        f"Kladden er oprettet på sagen, men ikke knyttet til delforløb "
                         f"{delforloeb}: {maskér(str(fejl))}", felt="delforloeb")
 
     def send(self, objekt: Dokument, payload: dict[str, Any]) -> tuple[str, str | None]:
@@ -298,7 +308,7 @@ class DokumentLoader(Loader[Dokument]):
         return str(dokument_id), beskrivelse
 
 
-# ELM: delforløbets id. Kun i payloaden og hashen; send() bruger det i stien.
+# ELM og Børneterapien: delforløbets id. Kun i payloaden og hashen; send() bruger det i stien.
 DELFORLOEB = "_delforloeb"
 
 

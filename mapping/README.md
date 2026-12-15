@@ -78,7 +78,9 @@ aktive testrækker i `map.kodeliste`.
 | `bruger.csv` | GO-login → SBSYS-bruger-id | nej | `konv opslag brugere` |
 | `sagsstatus.csv` | GO-status → `SagsStatusId` | nej | `konv selvtest` rammer statuslisten |
 | `boelge.csv` | `Cases.Organisering` (PPR/ELM/BOR/EMN) → bølgekode | nej | `konv boelge list` |
-| `boelge_enhed.csv` | enhed → bølgekode, hvor enheden afgør den (ELM's seks, Børneterapien) | nej | `konv boelge list` |
+| `boelge_enhed.csv` | enhed → bølgekode, hvor enheden afgør den (ELM's seks) | nej | `konv boelge list` |
+| `boelge_sagsprofil.csv` | `Cases.Sagsprofil` → bølgekode for en sagstype med sin egen bølge (Børneterapien). Vinder over de to ovenfor. Skal være indlæst FØR extract | nej | `konv boelge list` |
+| `boerneterapi_delforloeb.csv` | Børneterapiens GO-mappe → delforløbets navn. `*` = alle andre mapper og dokumenter uden mappe | ja, for bølgen `boerneterapien` | skabelonen `Sund-borgersag-Børneterapien` |
 | `sagstype.csv`, `facet.csv`, `fortrolighed.csv`, `bevaring.csv` | diverse sagsfelter | nej | SBSYS' opsætning |
 | `dokumentkategori.csv` | GO-dokumenttype → `DokumentTypeId` | nej | SBSYS' opsætning |
 | `notattype.csv` | GO-notattype | nej | SBSYS' opsætning |

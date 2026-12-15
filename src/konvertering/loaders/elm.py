@@ -153,9 +153,13 @@ class DigitalMapper:
             raise ValideringsFejl(
                 f"Undermappen har intet delforløb i elm_delforloeb ({type_})",
                 regel="delforloeb_ukendt", felt="undermappe", vaerdi=noegle)
+        return self.delforloeb_med_navn(sag_id, navn)
+
+    def delforloeb_med_navn(self, sag_id: int, navn: str) -> int:
+        """Sagens eget delforløb med det navn. Findes det ikke: afvisning."""
         did = self.delforloeb(sag_id).get(norm(navn))
         if did is None:
-            raise ValideringsFejl(f"Mappen har intet delforløb '{navn}'",
+            raise ValideringsFejl(f"Sagen har intet delforløb '{navn}'",
                                   regel="delforloeb_mangler_i_mappen", felt="delforloeb",
                                   vaerdi=navn)
         return did
