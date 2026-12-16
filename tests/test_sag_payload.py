@@ -1126,3 +1126,23 @@ def test_barn_med_nyt_cpr_oprettes_med_det_nye_og_advarsel_uden_cpr():
     assert advarsel and not any("0101011234" in str(x) or "0202025678" in str(x)
                                 or "010101-1234" in str(x) or "020202-5678" in str(x)
                                 for a in advarsel for x in a)
+
+
+@pytest.mark.parametrize("org, forventet", [
+    ("PPR", "3"), ("BOR", "4"), ("EMN", "4"), ("ELM", "4"), ("", "3")])
+def test_kun_ppr_bruger_passiv_for_lukkede_sager(org, forventet):
+    """16-12-2026. Den rigtige fil, så en ændring i den også fanges."""
+    import csv
+    from pathlib import Path
+
+    from konvertering.loaders.sag import status_noegle
+    from konvertering.mapping import Kodelister, Opslag
+
+    fil = Path(__file__).resolve().parents[1] / "mapping" / "sagsstatus.csv"
+    with fil.open(encoding="utf-8-sig", newline="") as f:
+        m = Kodelister({("sagsstatus", r["go_vaerdi"]): Opslag(r["sbsys_vaerdi"], r["handling"])
+                        for r in csv.DictReader(f, delimiter=";")})
+    r = {"status_go": "Lukket", "organisering_go": org}
+    assert m.slaa_op("sagsstatus", status_noegle(r, m)) == forventet
+    r["status_go"] = "Åben"
+    assert m.slaa_op("sagsstatus", status_noegle(r, m)) == "6"

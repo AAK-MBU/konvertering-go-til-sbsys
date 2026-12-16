@@ -24,7 +24,16 @@ from ..sbsys.errors import (
 )
 from .base import Loader, boelge_filter
 from .brugere import BrugerOpslag, find_az, logon
-from .elm import ELM, DigitalMapper
+from .elm import (
+    BEHANDLER_LISTE,
+    ELM,
+    INSTITUTION_LISTE,
+    OPRETTET,
+    SKABELON_LISTE,
+    DigitalMapper,
+    mappe_praefiks,
+    mappe_titel,
+)
 
 TOM_AFDELING = "<tom>"
 # Tvinger ÉN sagsbehandler (AZ-ident) på alle sager. Kun til test: PPR-sager
@@ -124,6 +133,19 @@ def skabelon_noegle(raekke: dict[str, Any], kodelister: Any) -> str | None:
     return saerlig if kodelister.findes("sagsskabelon", saerlig) else profil
 
 
+def status_noegle(raekke: dict[str, Any], kodelister: Any) -> str | None:
+    """Nøglen i kodelisten ``sagsstatus``: ``<status>|<organisering>`` hvis den
+    række findes, ellers status alene.
+
+    Besluttet 16-12-2026: kun PPR bruger Passiv for lukkede sager. Alle andre
+    får status Lukket i SBSYS ("Lukket|BOR", "Lukket|EMN", "Lukket|ELM")."""
+    status = (raekke.get("status_go") or "").strip()
+    if not status:
+        return None
+    saerlig = f"{status}|{organisering(raekke)}"
+    return saerlig if kodelister.findes("sagsstatus", saerlig) else status
+
+
 def sagstitel(raekke: dict[str, Any]) -> str:
     """PPR-sager får sagsprofilen som titel (Psykolog, ABA ...), uanset hvad
     GO's sagsnavn er — det er ofte barnets navn (besluttet 26-11-2026).
@@ -209,7 +231,7 @@ class SagLoader(Loader[Sag]):
             sagstype=m.slaa_op("sagstype", raekke.get("sagstype_go"), paakraevet=False),
             # Skabelonen er blokerende: SBSYS kan ikke oprette en sag uden.
             skabelon=m.slaa_op("sagsskabelon", skabelon_noegle(raekke, m), paakraevet=True),
-            status=m.slaa_op("sagsstatus", raekke.get("status_go"), paakraevet=False),
+            status=m.slaa_op("sagsstatus", status_noegle(raekke, m), paakraevet=False),
             # Ukendt sagsbehandler er ikke blokerende: sager fra medarbejdere
             # der er fratrådt skal stadig med over. De havner på en fælles
             # konto via 'standard'-handlingen i kodelisten.
@@ -234,12 +256,24 @@ class SagLoader(Loader[Sag]):
             raa = _json.loads(raekke.get("raa_json") or "{}")
         except ValueError:
             raa = {}
+        noegle = str(raekke["kilde_noegle"])
+        antal = self.k.db.hent_en("SELECT COUNT(*) AS antal FROM stg.dokument "
+                                  "WHERE sag_noegle = CAST(? AS VARCHAR(200))", noegle)
+        if (antal or {}).get("antal") == 0:
+            raise UdeladtMedVilje("ELM-undermappen har ingen dokumenter")
+        m = self.k.kodelister
+        nummer = str(raa.get("Institution") or "").strip()
         return Sag(
-            kilde_noegle=str(raekke["kilde_noegle"]),
+            kilde_noegle=noegle,
             titel=(raekke.get("titel") or "").strip() or "Uden titel",
             go_sagsnummer=raekke.get("go_sagsnummer"),
             primaer_part_noegle=raekke.get("primaer_part_noegle"),
-            elm_institution=(str(raa.get("Institutionsnavn") or "").strip()),
+            elm_institution=(m.slaa_op(INSTITUTION_LISTE, nummer, paakraevet=False)
+                             or str(raa.get("Institutionsnavn") or "").strip()),
+            elm_nummer=nummer or None,
+            elm_skabelon=m.slaa_op(SKABELON_LISTE, nummer, paakraevet=False),
+            elm_behandler=m.slaa_op(BEHANDLER_LISTE, nummer, paakraevet=False),
+            status=m.slaa_op("sagsstatus", status_noegle(raekke, m), paakraevet=False),
         )
 
     def _elm_payload(self, objekt: Sag) -> dict[str, Any]:
@@ -255,8 +289,152 @@ class SagLoader(Loader[Sag]):
         if not cpr:
             raise ValideringsFejl("ELM-rækkens CPR findes ikke i stg.part",
                                   regel="ukendt_part", felt="primaer_part_noegle")
-        mappe = self._mapper.find(_formatér_nummer(cpr, False), objekt.elm_institution)
-        return {DIGITAL_MAPPE: mappe}
+        soeskende = self._elm_soeskende(objekt)
+        if (egen := self._egen_mappe(soeskende)) is not None:
+            return {DIGITAL_MAPPE: egen}
+        try:
+            return {DIGITAL_MAPPE: self._mapper.find(_formatér_nummer(cpr, False),
+                                                     objekt.elm_institution)}
+        except ValideringsFejl as e:
+            # Kun når ALLE undermapper er lukkede i GO. En åben uden mappe er
+            # en afvigelse et menneske skal se på.
+            if e.regel != "dm_ikke_fundet" or not soeskende or not all(
+                    (s.get("status_go") or "").strip() == "Lukket" for s in soeskende):
+                raise
+        if not (objekt.elm_skabelon and objekt.elm_behandler):
+            raise ValideringsFejl(
+                f"Den lukkede mappe skal oprettes, men institution {objekt.elm_nummer} mangler "
+                f"skabelon eller behandler ({SKABELON_LISTE}/{BEHANDLER_LISTE})",
+                regel="dm_kan_ikke_oprettes", felt="institution", vaerdi=objekt.elm_nummer)
+        e_ = self.k.endpoints
+        part = self._part_reference(objekt)
+        # Uden titlen: den har barnets navn i sig og bygges først i send().
+        return {DM_OPRET: {"institution": objekt.elm_institution},
+                **e_.byg_payload("sag", {"skabelon": objekt.elm_skabelon,
+                                         "ansvarlig": objekt.elm_behandler}),
+                e_.felt("sag", "primaer_part"): part, e_.felt("sag", "parter"): [part]}
+
+    def _elm_soeskende(self, objekt: Sag) -> list[dict[str, Any]]:
+        """Alle GO-sager (undermapper) i samme mappe: samme nummer, barn og
+        institution. Med det SBSYS-id de evt. allerede har."""
+        if not objekt.elm_nummer:
+            return []
+        return self.k.db.hent_alle(
+            """
+            SELECT s.kilde_noegle, s.status_go, m.sbsys_id, m.sbsys_nummer
+            FROM   stg.sag s
+            LEFT   JOIN konv.id_map m
+                   ON  m.kilde_system = 'GO' AND m.objekt_type = 'sag'
+                   AND m.kilde_noegle = s.kilde_noegle AND m.status = 'loaded'
+            WHERE  s.kilde_noegle LIKE CAST(? AS VARCHAR(200)) + '%'
+              AND  s.primaer_part_noegle = CAST(? AS VARCHAR(200))
+              AND  JSON_VALUE(s.raa_json, '$.Institution') = ?
+            """, mappe_praefiks(objekt.kilde_noegle), objekt.primaer_part_noegle,
+            objekt.elm_nummer)
+
+    @staticmethod
+    def _egen_mappe(soeskende: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Har konverteringen selv oprettet mappen for en anden undermappe?"""
+        for s in soeskende:
+            if s.get("sbsys_id") and (s.get("sbsys_nummer") or "").startswith(OPRETTET):
+                return {"Id": int(s["sbsys_id"]), OPRETTET: s["sbsys_nummer"]}
+        return None
+
+    def _opret_digital_mappe(self, objekt: Sag, payload: dict[str, Any]) -> tuple[str, str]:
+        """Opret barnets digitale mappe på en institution, hvor alt er lukket i GO.
+
+        Barnets undermapper er hver sit workitem og kan køre samtidig. Låsen
+        (barn + institution) og opslaget INDEN I den gør, at kun den første
+        opretter. Kaldet gensendes aldrig blindt; næste kørsel slår op først.
+        Status sættes IKKE her, men når alle dokumenter er inde
+        (luk_digital_mappe)."""
+        krop = self._med_oprettet_part(objekt, {k: v for k, v in payload.items() if k != DM_OPRET})
+        # Efter SBSIP kan barnet have et nyt CPR - det er det der skal søges på.
+        cpr, _ = self._part_nummer[objekt.kilde_noegle]
+        e = self.k.endpoints
+        laas = hashlib.sha256(f"{_cifre(cpr)}|{objekt.elm_nummer}".encode()).hexdigest()[:40]
+        try:
+            with self._laas(f"konv-dm-{laas}"):
+                if (egen := self._egen_mappe(self._elm_soeskende(objekt))) is not None:
+                    return str(egen["Id"]), str(egen[OPRETTET])
+                try:
+                    fundet = self._mapper.find(cpr, objekt.elm_institution)
+                    return self._eksisterende_mappe(objekt, fundet)
+                except ValideringsFejl as fejl:
+                    if fejl.regel != "dm_ikke_fundet":
+                        raise
+                krop[e.felt("sag", "titel")] = mappe_titel(
+                    self._part_navn(cpr), objekt.elm_institution or "")
+                op = e.operation("opret_sag")
+                svar = self.k.klient.kald(
+                    op.metode, op.sti, operation="opret_sag", json=krop,
+                    forventede_status=op.forventede_status, gensend_usikre=False,
+                    kontekst={"objekt_type": "sag", "kilde_noegle": objekt.kilde_noegle})
+                ny = svar.krop if isinstance(svar.krop, dict) else {}
+                sag_id = _foerste(ny, "Id", "id", "SagId", "sagId")
+                if not sag_id:
+                    raise PermanentFejl("SBSYS returnerede intet id ved oprettelse af mappen",
+                                        korrelations_id=svar.korrelations_id)
+                nummer = ny.get("Nummer")
+                tekst = OPRETTET + (f": {nummer}" if isinstance(nummer, str) else "")
+                # Noteres FØR låsen slippes, så den næste undermappe ser den.
+                self.k.idmap.markér_indlaest(Objekttype.SAG, objekt.kilde_noegle,
+                                             str(sag_id), tekst)
+        except LaasTimeout as fejl:
+            raise ForbigaaendeFejl(f"Mappen oprettes af en anden worker lige nu: {fejl}") from fejl
+        self._mapper.husk(int(sag_id), str(objekt.elm_skabelon))
+        log.info("ELM %s: digital mappe oprettet (sag %s)", kort_noegle(objekt.kilde_noegle), sag_id)
+        self._saet_kommentar(objekt, str(sag_id), mappe_praefiks(objekt.kilde_noegle).rstrip("-"))
+        return str(sag_id), tekst
+
+    def _part_navn(self, cpr: str) -> str:
+        """Barnets navn som det står i SBSYS. Titlen kan ikke rettes bagefter,
+        så uden et navn oprettes mappen ikke."""
+        op = self.k.endpoints.operation("soeg_person")
+        svar = self.k.klient.kald(op.metode, op.sti, operation="api_person_search",
+                                  json={self.k.endpoints.felt("part", "cpr"): cpr},
+                                  forventede_status=(200, 204, 404))
+        traef = [r for r in self.k.endpoints.soegningstraef(svar.krop) if isinstance(r, dict)]
+        navn = str(_foerste(traef[0], "Navn", "navn") or "").strip() if len(traef) == 1 else ""
+        if not navn:
+            raise ValideringsFejl("Barnets navn kunne ikke læses i SBSYS - mappen oprettes ikke",
+                                  regel="dm_uden_navn", felt="titel")
+        return navn
+
+    def luk_digital_mappe(self, sag_noegle: str) -> bool:
+        """Sæt status Lukket på en mappe VI har oprettet, når den sidste af
+        barnets undermapper er færdig. Før det kunne SBSYS afvise de næste
+        dokumenter. Mapper SBSYS selv har oprettet, røres aldrig."""
+        raekke = self._hent_en(sag_noegle)
+        if not raekke or organisering(raekke) != ELM:
+            return False
+        post = self.k.idmap.hent(Objekttype.SAG, sag_noegle)
+        if not post or not (post.sbsys_nummer or "").startswith(OPRETTET):
+            return False
+        try:
+            objekt = self._byg_elm(raekke)
+        except UdeladtMedVilje:
+            return False
+        mangler = self.k.db.hent_en(
+            """
+            SELECT COUNT(*) AS antal
+            FROM   stg.sag s
+            JOIN   stg.dokument d ON d.sag_noegle = s.kilde_noegle
+            LEFT   JOIN konv.id_map m
+                   ON  m.kilde_system = 'GO' AND m.objekt_type = 'dokument'
+                   AND m.kilde_noegle = d.kilde_noegle
+                   AND m.status IN ('loaded', 'skipped', 'manual')
+            WHERE  s.kilde_noegle LIKE CAST(? AS VARCHAR(200)) + '%'
+              AND  s.primaer_part_noegle = CAST(? AS VARCHAR(200))
+              AND  JSON_VALUE(s.raa_json, '$.Institution') = ?
+              AND  m.id_map_id IS NULL
+            """, mappe_praefiks(sag_noegle), objekt.primaer_part_noegle, objekt.elm_nummer)
+        if (mangler or {}).get("antal") != 0 or not objekt.status:
+            return False
+        self._saet_status(objekt, str(post.sbsys_id), self.k.endpoints.byg_payload(
+            "sagsstatus", {"status": objekt.status, "kommentar": STATUSKOMMENTAR}))
+        log.info("ELM: alle dokumenter i mappen er inde - status sat på sag %s", post.sbsys_id)
+        return True
 
     def payload(self, objekt: Sag) -> dict[str, Any]:
         """Kroppen til POST /api/sag/template — plus det der saettes bagefter.
@@ -324,17 +502,12 @@ class SagLoader(Loader[Sag]):
 
     def send(self, objekt: Sag, payload: dict[str, Any]) -> tuple[str, str | None]:
         if DIGITAL_MAPPE in payload:
-            # ELM: mappen findes allerede. Intet oprettes, intet ændres —
-            # hverken kommentar, status eller sagsbehandler på barnets mappe.
             mappe = payload[DIGITAL_MAPPE]
-            log.info("ELM %s: barnets digitale mappe er sag %s (%s)",
-                     kort_noegle(objekt.kilde_noegle), mappe["Id"], mappe.get("type"))
-            # sbsys_nummer siger det tydeligt: `konv oprettede` viser alt i
-            # konv.id_map, og ingen må tro at barnets mappe er noget vi har
-            # oprettet og kan rydde op i.
-            nummer = mappe.get("Nummer")
-            return str(mappe["Id"]), ("EKSISTERENDE digital mappe, ikke oprettet"
-                                      + (f": {nummer}" if isinstance(nummer, str) else ""))
+            if OPRETTET in mappe:
+                return str(mappe["Id"]), str(mappe[OPRETTET])
+            return self._eksisterende_mappe(objekt, mappe)
+        if DM_OPRET in payload:
+            return self._opret_digital_mappe(objekt, payload)
         efter = payload.get(EFTER_OPRETTELSE) or {}
         oprettelse = self._med_oprettet_part(
             objekt, {k: v for k, v in payload.items() if k != EFTER_OPRETTELSE})
@@ -378,6 +551,18 @@ class SagLoader(Loader[Sag]):
             self._saet_status(objekt, sbsys_id, efter["status"])
         return sbsys_id, sbsys_nummer
 
+    def _eksisterende_mappe(self, objekt: Sag, mappe: dict[str, Any]) -> tuple[str, str]:
+        """ELM: mappen findes allerede. Intet oprettes, intet ændres — hverken
+        kommentar, status eller sagsbehandler på barnets mappe."""
+        log.info("ELM %s: barnets digitale mappe er sag %s (%s)",
+                 kort_noegle(objekt.kilde_noegle), mappe["Id"], mappe.get("type"))
+        # sbsys_nummer siger det tydeligt: `konv oprettede` viser alt i
+        # konv.id_map, og ingen må tro at barnets mappe er noget vi har
+        # oprettet og kan rydde op i.
+        nummer = mappe.get("Nummer")
+        return str(mappe["Id"]), ("EKSISTERENDE digital mappe, ikke oprettet"
+                                  + (f": {nummer}" if isinstance(nummer, str) else ""))
+
     def _med_oprettet_part(self, objekt: Sag, krop: dict[str, Any]) -> dict[str, Any]:
         """Står parten som pladsholder, oprettes personen via SBSIP, og
         kroppen får det rigtige PartId. Ellers uændret."""
@@ -410,12 +595,13 @@ class SagLoader(Loader[Sag]):
         except LaasTimeout as e:
             raise ForbigaaendeFejl(f"Personen oprettes af en anden worker lige nu: {e}") from e
 
-    def _personlaas(self, cpr: str) -> AbstractContextManager[Any]:
+    def _laas(self, navn: str) -> AbstractContextManager[Any]:
         applaas = getattr(getattr(self.k, "db", None), "applaas", None)
-        if applaas is None:
-            return nullcontext()
+        return applaas(navn) if applaas is not None else nullcontext()
+
+    def _personlaas(self, cpr: str) -> AbstractContextManager[Any]:
         # Hash, ikke CPR: ressourcenavnet kan ses i SQL Servers låsevisninger.
-        return applaas("konv-person-" + hashlib.sha256(
+        return self._laas("konv-person-" + hashlib.sha256(
             cpr.replace("-", "").encode()).hexdigest()[:40])
 
     def _opret_person_under_laas(self, objekt: Sag, cpr: str) -> int:
@@ -834,6 +1020,8 @@ SUPPLERENDE = "supplerende_sagsbehandlere"
 
 # ELM: den fundne digitale mappe. Kun i payloaden (og hashen) — der sendes intet.
 DIGITAL_MAPPE = "_digital_mappe"
+# ELM: mappen findes ikke og skal oprettes (kun lukkede i GO).
+DM_OPRET = "_opret_digital_mappe"
 
 # Kommentaren paa statusskiftet efter oprettelsen. Ses i sagens statushistorik.
 STATUSKOMMENTAR = "Status overført ved konvertering fra GetOrganized"

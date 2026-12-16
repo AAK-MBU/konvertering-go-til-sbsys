@@ -5,7 +5,11 @@ Barnet har allerede en digital mappe i SBSYS pr. institution, oprettet af en
 af skabelonerne "Digital mappe - skole/dagtilbud/klub/specialskole/
 specialdagtilbud/specialklub", og mappens delforløb findes allerede.
 
-Der oprettes derfor INGEN sag. Sagstrinnet finder mappen og skriver dens id
+Det gælder de ÅBNE. Er alle barnets undermapper på institutionen lukkede i GO,
+har SBSYS ingen mappe, og sagstrinnet opretter den (16-12-2026) - se
+SagLoader._opret_digital_mappe. Tomme undermapper springes over.
+
+For de åbne oprettes der INGEN sag. Sagstrinnet finder mappen og skriver dens id
 i konv.id_map som ELM-rækkens "sag"; dokumenttrinnet lægger dokumenterne i
 det delforløb undermappen svarer til.
 
@@ -33,6 +37,26 @@ from ..sbsys.errors import ValideringsFejl
 ELM = "ELM"
 SKABELON_PRAEFIKS = "digital mappe -"
 DELFORLOEB_LISTE = "elm_delforloeb"
+# GO's institutionsnummer -> navnet i mappens titel, skabelonens id og
+# institutionens systembruger. Hentet fra SBSYS' egne mapper 16-12-2026.
+INSTITUTION_LISTE = "elm_institution"
+SKABELON_LISTE = "elm_skabelon"
+BEHANDLER_LISTE = "elm_behandler"
+SKABELON_TYPER = {"1": "skole", "2": "dagtilbud", "3": "klub", "4": "specialskole",
+                  "5": "specialdagtilbud", "6": "specialklub"}
+# konv.id_map.sbsys_nummer på de mapper konverteringen selv har oprettet.
+OPRETTET = "OPRETTET digital mappe"
+
+
+def mappe_praefiks(go_sags_id: str) -> str:
+    """"ELM-2024-007577-003" -> "ELM-2024-007577-": undermapperne i GO deler
+    alt undtagen den sidste del."""
+    return go_sags_id.rpartition("-")[0] + "-"
+
+
+def mappe_titel(barn: str, institution: str) -> str:
+    """Som SBSYS' egne (57.932 mapper, 16-12-2026). Kan IKKE rettes bagefter."""
+    return f"DM – {barn.strip()} – {institution.strip()}"
 
 
 def norm(tekst: str | None) -> str:
@@ -130,6 +154,10 @@ class DigitalMapper:
             raise ValideringsFejl("Sagen er ikke en digital mappe", regel="dm_ikke_mappe",
                                   felt="skabelon")
         return info["type"]
+
+    def husk(self, sag_id: int, skabelon_id: str) -> None:
+        """En mappe vi selv har oprettet: typen kendes fra skabelonen."""
+        self._mappe[sag_id] = {"Id": sag_id, "type": SKABELON_TYPER.get(str(skabelon_id))}
 
     # --- delforløbet --------------------------------------------------------
 

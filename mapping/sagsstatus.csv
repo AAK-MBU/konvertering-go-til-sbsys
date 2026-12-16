@@ -4,3 +4,6 @@ sagsstatus;Closed;Afsluttet;3;Passiv;map;Kun i de falske testdata (999). Som Luk
 sagsstatus;Draft;Kladde;;;ignorer;Kladder konverteres ikke;;
 sagsstatus;Åben;Åben;6;Åben;map;Vaerdi i testdumpet. Konvertering GO-SBSYS – Til NC.xlsx, ark Konvertering af sager: lukkede sager -> Passiv, aabne -> Åben (noteret for PPR). SagsStatusId hentes fra SBSYS.;;
 sagsstatus;Lukket;Lukket;3;Passiv;map;Vaerdi i testdumpet. Konvertering GO-SBSYS – Til NC.xlsx, ark Konvertering af sager: lukkede sager -> Passiv, aabne -> Åben (noteret for PPR). SagsStatusId hentes fra SBSYS.;;
+sagsstatus;Lukket|BOR;Lukket;4;Lukket;map;Besluttet 16-12-2026: kun PPR bruger Passiv, alle andre Lukket. Produktionens id.;;
+sagsstatus;Lukket|EMN;Lukket;4;Lukket;map;Besluttet 16-12-2026: kun PPR bruger Passiv, alle andre Lukket. Produktionens id.;;
+sagsstatus;Lukket|ELM;Lukket;4;Lukket;map;Besluttet 16-12-2026: kun PPR bruger Passiv, alle andre Lukket. Produktionens id.;;

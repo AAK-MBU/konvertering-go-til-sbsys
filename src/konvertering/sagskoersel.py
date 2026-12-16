@@ -240,6 +240,11 @@ class SagsKoersel:
         if not res.dry_run and any(r.afvist or r.fejlet for r in res.trin.values()):
             self._find_aarsager(res)
 
+        # ELM: en mappe vi selv har oprettet, lukkes når alt er inde.
+        luk = getattr(self.loadere["sag"], "luk_digital_mappe", None)
+        if luk is not None and res.faerdig:
+            luk(sag_noegle)
+
         if res.afvigelser:
             log.warning("Sag: antallet passer ikke - %s", "; ".join(res.afvigelser))
         if res.allerede_konverteret:
@@ -287,6 +292,14 @@ def boelgens_sager(db: Any, boelge: str) -> Any:
     "complete" med det samme; konv.id_map er historikken.
     """
     return db.hent_i_sider("stg.sag", " AND boelge = ?", parametre=(boelge,))
+
+
+def skal_i_koeen(raekke: dict[str, Any], forventet: dict[str, dict[str, int]]) -> bool:
+    """Tomme ELM-undermapper lægges ikke i køen: 680.000 af 817.000 har ingen
+    dokumenter, og der er intet at flytte (16-12-2026)."""
+    if (raekke.get("organisering_go") or "").strip().upper() != "ELM":
+        return True
+    return bool(forventet.get(str(raekke["kilde_noegle"]), {}).get("dokumenter"))
 
 
 def workitem_reference(boelge: str | None, sag_noegle: str) -> str:

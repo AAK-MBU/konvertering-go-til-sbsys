@@ -3,3 +3,6 @@ sagsstatus;Active;;6;Åben;map;TESTMILJØ: Falske testdata (sql/999_testdata.sql
 sagsstatus;Closed;;3;Lukket;map;TESTMILJØ: Falske testdata (sql/999_testdata.sql). Kræver kommentar. Id/navn fra testmiljøet 16-18/11-2026;;
 sagsstatus;Åben;;6;Åben;map;TESTMILJØ: Falsk GOStaging (sql/998_gofake_kilde.sql). Id/navn fra testmiljøet 16-18/11-2026;;
 sagsstatus;Lukket;;3;Lukket;map;TESTMILJØ: Falsk GOStaging (sql/998_gofake_kilde.sql). Testmiljøet har ingen Passiv. Id/navn fra testmiljøet 16-18/11-2026;;
+sagsstatus;Lukket|BOR;Lukket;3;Lukket;map;TESTMILJØ: Som Lukket. Id/navn fra testmiljøet 16-18/11-2026;;
+sagsstatus;Lukket|EMN;Lukket;3;Lukket;map;TESTMILJØ: Som Lukket. Id/navn fra testmiljøet 16-18/11-2026;;
+sagsstatus;Lukket|ELM;Lukket;3;Lukket;map;TESTMILJØ: Som Lukket. Id/navn fra testmiljøet 16-18/11-2026;;

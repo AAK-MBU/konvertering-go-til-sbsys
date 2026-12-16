@@ -47,7 +47,8 @@ class Kilde:
 #   boerneterapi_delforloeb  <GO-mappe> -> delforløbets navn i SBSYS
 #   udelad_sag         GOSagsID -> handling ignorer: sagen konverteres ikke
 HAANDHOLDTE = frozenset({"tilbudsfelt", "tilbudsfeltvaerdi", "elm_delforloeb", "udelad_sag",
-                         "boerneterapi_delforloeb"})
+                         "boerneterapi_delforloeb", "elm_institution", "elm_skabelon",
+                         "elm_behandler"})
 
 # GO's kolonnenavne ender på _go; det er bevidst, så man kan se hvilken
 # side af mapningen man står på, når man læser en SELECT.

@@ -52,6 +52,7 @@ from konvertering.sagskoersel import (
     SagsKoersel,
     boelgens_sager,
     forventede_antal,
+    skal_i_koeen,
     workitem_data,
     workitem_reference,
     workitem_udfald,
@@ -164,9 +165,12 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
     i_koeen = _referencer_i_koeen(workqueue)
 
     forventet = forventede_antal(db, boelge=valgt_boelge)
-    antal = allerede = 0
+    antal = allerede = tomme = 0
     for raekke in boelgens_sager(db, valgt_boelge):
         noegle = str(raekke["kilde_noegle"])
+        if not skal_i_koeen(raekke, forventet):
+            tomme += 1
+            continue
         reference = workitem_reference(raekke.get("boelge"), noegle)
         if reference in i_koeen:
             allerede += 1
@@ -177,6 +181,8 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
 
     log.info("Lagde %d sager i køen (bølge: %s); %d stod der i forvejen",
              antal, valgt_boelge, allerede)
+    if tomme:
+        log.info("%d tomme ELM-undermapper er ikke lagt i køen", tomme)
     db.luk()
     if antal == 0 and allerede == 0:
         # En tom kø ser ud som en vellykket kørsel i enhver rapport.

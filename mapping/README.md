@@ -80,6 +80,7 @@ aktive testrækker i `map.kodeliste`.
 | `boelge.csv` | `Cases.Organisering` (PPR/ELM/BOR/EMN) → bølgekode | nej | `konv boelge list` |
 | `boelge_enhed.csv` | enhed → bølgekode, hvor enheden afgør den (ELM's seks) | nej | `konv boelge list` |
 | `boelge_sagsprofil.csv` | `Cases.Sagsprofil` → bølgekode for en sagstype med sin egen bølge (Børneterapien). Vinder over de to ovenfor. Skal være indlæst FØR extract | nej | `konv boelge list` |
+| `elm_institution.csv`, `elm_skabelon.csv`, `elm_behandler.csv` | GO's institutionsnummer → navnet i den digitale mappes titel, skabelonens id og institutionens systembruger. Hentet fra SBSYS' egne mapper | ja, for lukkede ELM-mapper | SBSYS |
 | `boerneterapi_delforloeb.csv` | Børneterapiens GO-mappe → delforløbets navn. `*` = alle andre mapper og dokumenter uden mappe | ja, for bølgen `boerneterapien` | skabelonen `Sund-borgersag-Børneterapien` |
 | `sagstype.csv`, `facet.csv`, `fortrolighed.csv`, `bevaring.csv` | diverse sagsfelter | nej | SBSYS' opsætning |
 | `dokumentkategori.csv` | GO-dokumenttype → `DokumentTypeId` | nej | SBSYS' opsætning |

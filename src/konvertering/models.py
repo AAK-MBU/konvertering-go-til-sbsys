@@ -74,6 +74,12 @@ class Sag(KanoniskObjekt):
     # ELM (30-11-2026): ingen sag oprettes — barnets eksisterende digitale
     # mappe på denne institution findes i stedet. None = ikke en ELM-række.
     elm_institution: str | None = None
+    # ELM-mapper der kun er lukkede i GO, findes ikke i SBSYS og oprettes
+    # (16-12-2026): GO's institutionsnummer, og skabelon og behandler som på
+    # institutionens øvrige mapper.
+    elm_nummer: str | None = None
+    elm_skabelon: str | None = None
+    elm_behandler: str | None = None
     # GO's SupplerendeSagsbehandlere ("az1|az2") som AZ-identer (11-12-2026).
     # Lægges på sagens adgangsliste (Personer) efter oprettelsen - IKKE i
     # SBSYS' felt for supplerende sagsbehandlere. Ukendte springes over.
