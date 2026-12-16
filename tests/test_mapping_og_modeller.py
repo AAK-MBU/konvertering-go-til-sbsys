@@ -62,14 +62,15 @@ def test_sag_kraever_titel():
         Sag(kilde_noegle="a", titel="")
 
 
-def test_sag_afviser_afslutning_foer_oprettelse():
-    with pytest.raises(ValidationError):
-        Sag(
-            kilde_noegle="a",
-            titel="Sag",
-            oprettet_dato=datetime(2020, 5, 1),
-            afsluttet_dato=datetime(2019, 1, 1),
-        )
+def test_sag_lukket_foer_start_i_go_konverteres_alligevel():
+    """16-12-2026: før fejlede hele sagen på en dato, der kun er tekst i SBSYS."""
+    s = Sag(
+        kilde_noegle="a",
+        titel="Sag",
+        oprettet_dato=datetime(2020, 5, 1),
+        afsluttet_dato=datetime(2019, 1, 1),
+    )
+    assert s.afsluttet_dato == datetime(2019, 1, 1)
 
 
 def test_cpr_normaliseres():

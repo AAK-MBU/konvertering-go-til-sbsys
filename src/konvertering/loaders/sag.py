@@ -67,13 +67,18 @@ ARVER_ANSAETTELSESSTED = frozenset({"PPR", "EMN", "BOR"})
 PART_VALGFRI = frozenset({"EMN"})
 
 
-def sagskommentar(go_sagsnummer: str | None, startdato: Any) -> str | None:
+def sagskommentar(go_sagsnummer: str | None, startdato: Any,
+                  lukketdato: Any = None) -> str | None:
     """Sagens Kommentar i SBSYS: GO's sags-id og, under det, GO's startdato
     (besluttet 27-11-2026, alle sagstyper). Startdatoen kan ikke sættes i
-    SBSYS' egne datofelter — Opstaaet og Oprettet ignoreres af API'et."""
+    SBSYS' egne datofelter — Opstaaet og Oprettet ignoreres af API'et.
+    Lukkedatoen kom med 16-12-2026, kun når GO har en; den kan ellers ikke ses
+    i SBSYS."""
     linjer = [str(go_sagsnummer).strip()] if go_sagsnummer and str(go_sagsnummer).strip() else []
     if hasattr(startdato, "strftime"):
         linjer.append(f"Oprettelsesdato i GO: {startdato.strftime('%d-%m-%Y')}")
+    if hasattr(lukketdato, "strftime"):
+        linjer.append(f"Lukkedato i GO: {lukketdato.strftime('%d-%m-%Y')}")
     return "\n".join(linjer) or None
 
 
@@ -298,7 +303,8 @@ class SagLoader(Loader[Sag]):
         # Sagens Kommentar står ikke på CreateSagFromSkabelonDto, kun på
         # SagDtoV10 (PUT /api/sag/{id}). Prøvet i prod 27-11-2026 (sag 58054):
         # sendt med i oprettelsen ignoreres den. Den sættes derfor bagefter.
-        kommentar = sagskommentar(objekt.go_sagsnummer, objekt.oprettet_dato)
+        kommentar = sagskommentar(objekt.go_sagsnummer, objekt.oprettet_dato,
+                                  objekt.afsluttet_dato)
         if kommentar:
             efter["kommentar"] = kommentar
         if objekt.supplerende:

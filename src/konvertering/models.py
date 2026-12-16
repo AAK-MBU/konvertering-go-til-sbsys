@@ -63,6 +63,8 @@ class Sag(KanoniskObjekt):
     ansvarlig: str | None = None      # SBSYS-bruger-id, allerede mappet
     afdeling: str | None = None
     oprettet_dato: datetime | None = None
+    # Må gerne ligge før oprettet_dato (besluttet 16-12-2026): begge datoer står
+    # kun som tekst i sagens kommentar i SBSYS.
     afsluttet_dato: datetime | None = None
     fortrolighed: str | None = None
     bevaring: str | None = None
@@ -86,14 +88,6 @@ class Sag(KanoniskObjekt):
     def _titel_ikke_kun_whitespace(cls, v: str) -> str:
         if not v.strip():
             raise ValueError("titel må ikke være tom")
-        return v
-
-    @field_validator("afsluttet_dato")
-    @classmethod
-    def _afslutning_efter_oprettelse(cls, v: datetime | None, info) -> datetime | None:
-        oprettet = info.data.get("oprettet_dato")
-        if v and oprettet and v < oprettet:
-            raise ValueError("afsluttet_dato ligger før oprettet_dato")
         return v
 
 

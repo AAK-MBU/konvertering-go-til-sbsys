@@ -710,6 +710,17 @@ def test_sagskommentar_er_sagsid_og_startdato_under():
     assert sagskommentar(None, None) is None
 
 
+def test_lukkedatoen_staar_nederst_i_kommentaren_naar_go_har_en():
+    from datetime import datetime
+    loader, _ = _loader(Klient())
+    s = _sag(go_sagsnummer="PPR-1", oprettet_dato=datetime(2015, 3, 1),
+             afsluttet_dato=datetime(2018, 6, 30))
+    assert loader.payload(s)[EFTER_OPRETTELSE]["kommentar"] == (
+        "PPR-1\nOprettelsesdato i GO: 01-03-2015\nLukkedato i GO: 30-06-2018")
+    s = _sag(go_sagsnummer="PPR-1", oprettet_dato=datetime(2015, 3, 1))
+    assert "Lukkedato" not in loader.payload(s)[EFTER_OPRETTELSE]["kommentar"]
+
+
 def test_kommentar_saettes_med_hel_sag_foer_status():
     from datetime import datetime
     klient = Klient()
