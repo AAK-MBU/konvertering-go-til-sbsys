@@ -20,6 +20,9 @@
   BOR-sager af den type. Kommasepareret for flere. Boerneterapien (15-12-2026):
   UDVALG_SAGSPROFILER=MBU Sund Børneterapien
 
+  Et helt omraade (16-12-2026): UDVALG_ORGANISERING=BOR eller =EMN tager ALLE
+  omraadets sager. BOR er UDEN Boerneterapien, som er sin egen boelge.
+
   Med: sagerne, deres kontakter (parter), foranstaltningsdata, dokumenter
        (inkl. kladder), deres checksummer, journalnotater og workflows.
 
@@ -67,6 +70,17 @@ WHERE  c.Organisering IN (N'PPR', N'BOR')
            WHERE  LTRIM(RTRIM(value)) <> N'')
   AND  CAST(c.GOSagsID AS NVARCHAR(36)) COLLATE DATABASE_DEFAULT NOT IN (SELECT id FROM udvalg.Ider);
 
+/* ELLER et helt omraade (16-12-2026): borgersagerne og emnesagerne er saa faa,
+   at de tages samlet. Kun BOR og EMN; alt andet stopper i tjekket nedenfor.
+   Boerneterapien er sin egen boelge og vaelges med UDVALG_SAGSPROFILER. */
+INSERT INTO udvalg.Ider (id)
+SELECT DISTINCT CAST(c.GOSagsID AS NVARCHAR(36)) COLLATE DATABASE_DEFAULT
+FROM   GOStaging.dbo.Cases AS c
+WHERE  c.Organisering IN (N'BOR', N'EMN')
+  AND  c.Organisering COLLATE DATABASE_DEFAULT = LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) COLLATE DATABASE_DEFAULT
+  AND  ISNULL(c.Sagsprofil, N'') <> N'MBU Sund Børneterapien'
+  AND  CAST(c.GOSagsID AS NVARCHAR(36)) COLLATE DATABASE_DEFAULT NOT IN (SELECT id FROM udvalg.Ider);
+
 /* Sagerne og det der haenger paa dem */
 SELECT * INTO udvalg.Cases
 FROM   GOStaging.dbo.Cases
@@ -101,6 +115,7 @@ GO
 /* Hvert sagsnummer skal give praecis én sag — ellers er et nummer forkert
    eller mangler. Ingen numre i .env er ogsaa en fejl. */
 IF (SELECT COUNT(*) FROM udvalg.Ider) = 0
+   OR LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) NOT IN (N'', N'BOR', N'EMN')
    OR (SELECT COUNT(*) FROM udvalg.Cases) <> (SELECT COUNT(*) FROM udvalg.Ider)
    OR EXISTS (SELECT 1 FROM udvalg.Ider i
               WHERE NOT EXISTS (SELECT 1 FROM udvalg.Cases c
@@ -108,7 +123,7 @@ IF (SELECT COUNT(*) FROM udvalg.Ider) = 0
 BEGIN
     DECLARE @n INT = (SELECT COUNT(*) FROM udvalg.Ider),
             @f INT = (SELECT COUNT(*) FROM udvalg.Cases);
-    RAISERROR('udvalg: %d sagsnumre, %d sager fundet. Tjek TEST_SAGS_IDER / TEST_ABA_SAGS_ID / UDVALG_SAGSPROFILER.',
+    RAISERROR('udvalg: %d sagsnumre, %d sager fundet. Tjek TEST_SAGS_IDER / TEST_ABA_SAGS_ID / UDVALG_SAGSPROFILER / UDVALG_ORGANISERING (kun BOR eller EMN).',
               16, 1, @n, @f);
     DROP TABLE udvalg.Cases;   -- saa extract heller ikke kan koere videre paa dem
     SET NOEXEC ON;

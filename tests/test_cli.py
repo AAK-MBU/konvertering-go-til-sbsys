@@ -539,6 +539,18 @@ def test_udvalg_kan_tage_hele_sagstyper():
     assert "c.Organisering IN (N'PPR', N'BOR')" in blok and "c.Sagsprofil" in blok
 
 
+def test_udvalg_kan_tage_hele_bor_eller_emn_uden_boerneterapien():
+    """16-12-2026: UDVALG_ORGANISERING=BOR/EMN. Andre vaerdier skal stoppe."""
+    from pathlib import Path
+    sql = Path("sql/997_udvalg_kilde.sql").read_text(encoding="utf-8")
+    blok = sql[sql.index("c.Organisering IN (N'BOR', N'EMN')"):sql.index("/* Sagerne og")]
+    assert "$(UDVALG_ORGANISERING|)" in blok
+    # ISNULL: ellers falder sager uden sagsprofil lydloest ud.
+    assert "ISNULL(c.Sagsprofil, N'') <> N'MBU Sund Børneterapien'" in blok
+    tjek = sql[sql.index("/* Hvert sagsnummer skal give"):]
+    assert "N'$(UDVALG_ORGANISERING|)')) NOT IN (N'', N'BOR', N'EMN')" in tjek
+
+
 def test_udvalg_variabel_laeses_fra_env_men_ikke_hemmeligheder(monkeypatch):
     monkeypatch.setenv("UDVALG_SAGSPROFILER", "ABA")
     monkeypatch.setenv("SBSYS_PASSWORD", "hemmelig")
