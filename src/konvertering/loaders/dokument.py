@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 from collections.abc import Iterable
 from datetime import datetime
@@ -258,7 +259,7 @@ class DokumentLoader(Loader[Dokument]):
                    delforloeb: int | None) -> tuple[str, str | None] | None:
         """Er dokumentet gemt på sagen af et forsøg, der svarede med en fejl?
 
-        Samme navn, samme filstørrelse, og ikke et af dem vi selv har noteret.
+        Samme navn (på nær tegn SBSYS fjerner), samme filstørrelse, og ikke et af dem vi selv har noteret.
         Navnet alene er ikke nok: uden filen er dokumentet ikke helt gemt. Så
         sendes det igen, og det halve nævnes i konv.afvist til oprydning.
         """
@@ -402,7 +403,12 @@ DELFORLOEB = "_delforloeb"
 
 
 def _ens(tekst: Any) -> str:
-    return " ".join(str(tekst or "").split())
+    """Navnet til sammenligning: kun bogstaver og tal.
+
+    SBSYS fjerner tegn fra titlen (formentlig dem et filnavn ikke må have, fx
+    / : ?), så navnet dér er ofte 1-2 tegn kortere end GO's. Med krav om helt
+    ens navne blev 31 gemte dokumenter overset natten til 16-12-2026."""
+    return re.sub(r"[\W_]+", "", str(tekst or "")).casefold()
 
 
 def _vent(forsoeg: int) -> None:

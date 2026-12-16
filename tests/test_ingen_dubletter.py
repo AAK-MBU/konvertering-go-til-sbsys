@@ -76,8 +76,8 @@ def _loader(sbsys, kendte=(), forsoeg=1, tidligere_fejl=0):
     return DokumentLoader(k), afvist
 
 
-def _send(loader, **kw):
-    d = Dokument(kilde_noegle="D", sag_noegle="S", titel="Brev", fil_navn="f.pdf", **kw)
+def _send(loader, titel="Brev", **kw):
+    d = Dokument(kilde_noegle="D", sag_noegle="S", titel=titel, fil_navn="f.pdf", **kw)
     return loader.send(d, loader.payload(d))
 
 
@@ -116,6 +116,19 @@ def test_andet_navn_er_et_andet_dokument():
     s = Sbsys(500, 201, gemmer=_reg(42, navn="Andet brev"))
     loader, afvist = _loader(s)
     assert _send(loader)[0] == "500" and not afvist
+
+
+@pytest.mark.parametrize("go, sbsys", [
+    ("Referat 12/3: møde?", "Referat 123 møde"),
+    ("Referat 12/3", "Referat 12_3"),
+    ('Udtalelse "PPR"', "Udtalelse PPR"),
+    ("SV:  Ansøgning ", "SV Ansøgning"),
+])
+def test_tegn_sbsys_fjerner_fra_titlen_skjuler_ikke_dokumentet(go, sbsys):
+    s = Sbsys(500, gemmer=_reg(42, navn=sbsys))
+    loader, afvist = _loader(s)
+    assert _send(loader, titel=go)[0] == "42"
+    assert s.uploads == 1 and not afvist
 
 
 def test_timeout_sendes_ikke_igen_i_samme_koersel():
