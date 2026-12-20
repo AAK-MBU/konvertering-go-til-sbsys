@@ -72,6 +72,11 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
     "opdater_adgangsliste": Operation("PUT", "/api/sag/{sag_id}/securityset", (200, 204)),  # [v]
     "soeg_person":      Operation("POST", "/api/person/search", (200,)),          # [k]
     "soeg_firma":       Operation("POST", "/api/firma/search", (200,)),           # [k]
+    # Gruppeforløb (20-12-2026): institutionen er sagens part. Findes den ikke
+    # som firma i SBSYS, oprettes den med FirmaDtoV11 - som SBSYS' egen
+    # brugerflade gør, når man vælger en institution i partssøgningen.
+    "opret_firma":      Operation("POST", "/api/firma", (200, 201)),              # [s]
+    "hent_brancher":    Operation("GET",  "/api/firma/brancher", (200,)),         # [s]
     "soeg_bruger":      Operation("POST", "/api/bruger/search", (200,)),          # [k]
     "tilknyt_part":     Operation("POST", "/api/sag/{sag_id}/part", (200, 201, 204)),  # [k]
     "hent_skabeloner":  Operation("GET",  "/api/sagsskabelon", (200,)),           # [k]
@@ -184,6 +189,15 @@ STANDARD_FELTER: dict[str, dict[str, str]] = {
         "titel": "Titel",                     # [s]
         "primaer_person": "PrimaerPerson.CprNummer",   # [s] "DDMMYY-NNNN"
         "primaert_firma": "PrimaertFirma.CvrNummer",   # [s]
+        # SagSearchFirma har også FirmaNavn. Kommunens institutioner deler ét
+        # CVR-nummer, så uden navnet rammer søgningen dem alle (20-12-2026).
+        "primaert_firma_navn": "PrimaertFirma.FirmaNavn",  # [s]
+    },
+    "firma": {
+        # SearchFirmaDto (POST /api/firma/search) og FirmaDtoV11 (POST /api/firma).
+        "pnummer": "Pnummer",                 # [s]
+        "cvr": "CvrNummer",                   # [s]
+        "navn": "Navn",                       # [s]
     },
     "dokument": {
         # JournaliserDokumentInputDtoV10 — feltet "json" i POST

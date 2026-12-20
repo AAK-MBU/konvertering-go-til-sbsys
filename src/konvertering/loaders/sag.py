@@ -175,6 +175,36 @@ def supplerende_azer(raekke: dict[str, Any]) -> list[str]:
     return ud
 
 
+# Gruppeforløb (20-12-2026). GO's Cases.Gruppe har overmappens titel,
+# "Gruppe: Tranbjergskolen", på hver gruppe-mappe. Sager uden CPR i en gruppe
+# får institutionen som primær part (firma): gruppenavn -> P-nummer ->
+# firmaet i SBSYS. Findes firmaet ikke, oprettes det med navn og adresse fra
+# CVR (pnummer_firma). PPR 20-12-2026: også de andre PPR-sager uden CPR under
+# en gruppe ligger på skolen eller dagtilbuddet.
+GRUPPE_LISTE = "gruppe_pnummer"
+FIRMA_LISTE = "pnummer_firma"
+GRUPPE_PRAEFIKS = "Gruppe:"
+# Pladsholder i payloaden for et firma der ikke findes i SBSYS endnu. Firmaet
+# oprettes først i send(), så en dry-run aldrig opretter noget.
+OPRET_FIRMA = "_opret_firma"
+
+
+def gruppe_navn(raekke: dict[str, Any]) -> str | None:
+    """Gruppens navn uden "Gruppe: ", eller None.
+
+    Kun værdier der starter med "Gruppe:" tæller. På almindelige børnesager
+    kan feltet indeholde andet, fx barnets navn, og det må aldrig ende i et
+    opslag eller en afvisning."""
+    try:
+        go = json.loads(raekke.get("raa_json") or "{}").get("Gruppe")
+    except (TypeError, ValueError):
+        return None
+    tekst = str(go or "").strip()
+    if not tekst.lower().startswith(GRUPPE_PRAEFIKS.lower()):
+        return None
+    return tekst[len(GRUPPE_PRAEFIKS):].strip() or None
+
+
 class SagLoader(Loader[Sag]):
     arbejdsliste = "stg.v_sager_til_indlaesning"
     objekt_type = Objekttype.SAG
@@ -187,6 +217,11 @@ class SagLoader(Loader[Sag]):
         self._brugere = BrugerOpslag(k)
         self._tvungen_advaret = False
         self._mapper = DigitalMapper(k)
+        # P-nummer -> (firmaets PartId, navnet som det står i SBSYS).
+        self._firma_cache: dict[str, tuple[int, str]] = {}
+        # kilde_noegle -> firmaets navn i SBSYS. Til genfindingen.
+        self._firma_soegenavn: dict[str, str] = {}
+        self._brancher: list[dict[str, Any]] | None = None
 
     def hent_arbejde(self, graense: int | None = None) -> Iterable[dict[str, Any]]:
         # Sideopdelt efter nøgle, ikke streamet: loaderen skriver til
@@ -245,7 +280,21 @@ class SagLoader(Loader[Sag]):
             primaer_part_noegle=raekke.get("primaer_part_noegle"),
             part_valgfri=organisering(raekke) in PART_VALGFRI,
             supplerende=supplerende_azer(raekke),
+            firma_pnummer=self._gruppe_pnummer(raekke),
         )
+
+    def _gruppe_pnummer(self, raekke: dict[str, Any]) -> str | None:
+        """P-nummeret for en PPR-sag uden CPR i en gruppe, ellers None.
+
+        Gruppen skal stå i gruppe_pnummer. Mangler den, eller er den
+        uafklaret (tom sbsys_vaerdi), afvises sagen med ManglerMapping - den
+        gættes aldrig, og den sendes ikke uden part."""
+        if organisering(raekke) != "PPR" or (raekke.get("primaer_part_noegle") or "").strip():
+            return None
+        gruppe = gruppe_navn(raekke)
+        if gruppe is None:
+            return None
+        return self.k.kodelister.slaa_op(GRUPPE_LISTE, gruppe, paakraevet=True)
 
     def _byg_elm(self, raekke: dict[str, Any]) -> Sag:
         """ELM-rækken bliver ingen sag. Kun det der skal til for at finde
@@ -472,7 +521,7 @@ class SagLoader(Loader[Sag]):
         # dry-run: ellers viser --vis-payload en payload der ikke er den der
         # sendes, og så er gennemsynet før første rigtige kald værdiløst.
         # Opslaget er read-only.
-        if objekt.primaer_part_noegle or not objekt.part_valgfri:
+        if objekt.primaer_part_noegle or objekt.firma_pnummer or not objekt.part_valgfri:
             part = self._part_reference(objekt)
             krop[e.felt("sag", "primaer_part")] = part
             krop[e.felt("sag", "parter")] = [part]
@@ -568,6 +617,14 @@ class SagLoader(Loader[Sag]):
         kroppen får det rigtige PartId. Ellers uændret."""
         e = self.k.endpoints
         part = krop.get(e.felt("sag", "primaer_part"))
+        if isinstance(part, dict) and part.get(OPRET_FIRMA):
+            pnummer = str(part[OPRET_FIRMA])
+            firma_id = self._opret_firma(objekt, pnummer)
+            self._husk_firma_til_soegning(
+                objekt, self.k.kodelister.slaa_op(FIRMA_LISTE, pnummer, paakraevet=False),
+                self._firma_cache.get(pnummer, (0, ""))[1])
+            rigtig = {e.felt("part", "part_id"): firma_id, e.felt("part", "part_type"): "Firma"}
+            return {**krop, e.felt("sag", "primaer_part"): rigtig, e.felt("sag", "parter"): [rigtig]}
         if not (isinstance(part, dict) and part.get(OPRET_VIA_SBSIP)):
             return krop
         part_id = self._opret_person_via_sbsip(objekt)
@@ -807,6 +864,8 @@ class SagLoader(Loader[Sag]):
                 bølgen — en borger der er udvandret eller afgået skal en
                 fagperson tage stilling til.
         """
+        if objekt.firma_pnummer:
+            return self._firma_reference(objekt)
         if not objekt.primaer_part_noegle:
             raise ValideringsFejl(
                 "Sagen har ingen primær part, og SBSYS' skabelon kræver en. "
@@ -858,6 +917,166 @@ class SagLoader(Loader[Sag]):
             self.k.endpoints.felt("part", "part_id"): part_id,
             self.k.endpoints.felt("part", "part_type"): "Firma" if er_firma else "Person",
         }
+
+    # --- Gruppeforløb: institutionen som firma-part (20-12-2026) -----------
+
+    def _firma_reference(self, objekt: Sag) -> dict[str, Any]:
+        """Institutionen (P-nummer) som sagens primære part.
+
+        Findes firmaet i SBSYS, bruges det. Ellers står der en pladsholder,
+        og firmaet oprettes først i send() (_opret_firma). Kun opslag her,
+        så --vis-payload og dry-run aldrig opretter noget."""
+        pnummer = str(objekt.firma_pnummer)
+        e = self.k.endpoints
+        cvr = self.k.kodelister.slaa_op(FIRMA_LISTE, pnummer, paakraevet=False)
+        fundet = self._find_firma(pnummer)
+        if fundet is not None:
+            part_id, navn = fundet
+            self._husk_firma_til_soegning(objekt, cvr, navn)
+            return {e.felt("part", "part_id"): part_id, e.felt("part", "part_type"): "Firma"}
+        if not self._firma_data(pnummer):
+            raise ValideringsFejl(
+                f"Institutionen med P-nummer {pnummer} findes ikke i SBSYS, og vi har ikke "
+                f"navn og adresse til at oprette den ({FIRMA_LISTE})",
+                regel="firma_mangler_data", felt="firma_pnummer", vaerdi=pnummer)
+        log.info("Sag %s: institutionen (P-nummer %s) findes ikke i SBSYS - oprettes ved "
+                 "indlæsning", kort_noegle(objekt.kilde_noegle), pnummer)
+        return {e.felt("part", "part_id"): None, e.felt("part", "part_type"): "Firma",
+                OPRET_FIRMA: pnummer}
+
+    def _husk_firma_til_soegning(self, objekt: Sag, cvr: str | None, navn: str) -> None:
+        """Til genfindingen (_find_identisk): sagssøgningen kender kun firmaets
+        CVR og navn, ikke dets id. Uden CVR ingen genfinding."""
+        if cvr:
+            self._part_nummer[objekt.kilde_noegle] = (cvr, True)
+            self._firma_soegenavn[objekt.kilde_noegle] = navn
+
+    def _firma_data(self, pnummer: str) -> dict[str, Any] | None:
+        """Navn, adresse og branche fra CVR (sbsys_tekst i pnummer_firma)."""
+        tekst = self.k.kodelister.tekst(FIRMA_LISTE, pnummer)
+        try:
+            data = json.loads(tekst) if tekst else None
+        except ValueError:
+            log.warning("%s: rækken for P-nummer %s har ikke gyldig JSON i sbsys_tekst",
+                        FIRMA_LISTE, pnummer)
+            return None
+        return data if isinstance(data, dict) and data.get("navn") else None
+
+    def _find_firma(self, pnummer: str) -> tuple[int, str] | None:
+        """P-nummer -> (PartId, navn) for firmaet i SBSYS, eller None.
+
+        Svaret kontrolleres her: kun firmaer med netop dette P-nummer tæller,
+        hvis SBSYS skulle ignorere kriteriet. Findes det flere gange, bruges
+        det med det laveste id, så alle sager i gruppen får samme."""
+        if pnummer in self._firma_cache:
+            return self._firma_cache[pnummer]
+        e = self.k.endpoints
+        op = e.operation("soeg_firma")
+        svar = self.k.klient.kald(op.metode, op.sti, operation="api_firma_search",
+                                  json={e.felt("firma", "pnummer"): pnummer},
+                                  forventede_status=(200, 204, 404))
+        traef = [r for r in e.soegningstraef(svar.krop)
+                 if isinstance(r, dict) and str(r.get(e.felt("firma", "pnummer")) or "").strip()
+                 == pnummer and _foerste(r, "Id", "id") is not None]
+        if not traef:
+            return None
+        if len(traef) > 1:
+            log.warning("P-nummer %s findes %d gange som firma i SBSYS - bruger det med det "
+                        "laveste id", pnummer, len(traef))
+        bedst = min(traef, key=lambda r: int(_foerste(r, "Id", "id")))
+        fundet = (int(_foerste(bedst, "Id", "id")),
+                  str(bedst.get(e.felt("firma", "navn")) or "").strip())
+        self._firma_cache[pnummer] = fundet
+        return fundet
+
+    def _opret_firma(self, objekt: Sag, pnummer: str) -> int:
+        """Opret institutionen som firma i SBSYS og giv dens PartId.
+
+        Mange sager i samme gruppe kan køre samtidig på hver sin worker.
+        Låsen (pr. P-nummer, fælles for alle workers) og opslaget INDEN I den
+        gør, at kun den første opretter. Kaldet gensendes aldrig blindt."""
+        try:
+            with self._laas(f"konv-firma-{pnummer}"):
+                self._firma_cache.pop(pnummer, None)
+                if (fundet := self._find_firma(pnummer)) is not None:
+                    return fundet[0]
+                data = self._firma_data(pnummer)
+                if not data:
+                    raise ValideringsFejl(
+                        f"Institutionen med P-nummer {pnummer} kan ikke oprettes: navn og "
+                        f"adresse mangler ({FIRMA_LISTE})",
+                        regel="firma_mangler_data", felt="firma_pnummer", vaerdi=pnummer)
+                krop = self._firma_krop(pnummer, data)
+                op = self.k.endpoints.operation("opret_firma")
+                svar = self.k.klient.kald(
+                    op.metode, op.sti, operation="opret_firma", json=krop,
+                    forventede_status=op.forventede_status, gensend_usikre=False,
+                    kontekst={"objekt_type": "sag", "kilde_noegle": objekt.kilde_noegle})
+                ny = svar.krop if isinstance(svar.krop, dict) else {}
+                firma_id = _foerste(ny, "Id", "id")
+                if firma_id is None:
+                    # Intet id i svaret: et nyt opslag viser om det blev oprettet.
+                    fundet = self._find_firma(pnummer)
+                    if fundet is None:
+                        raise PermanentFejl("SBSYS returnerede intet id ved oprettelse af "
+                                            "institutionen", korrelations_id=svar.korrelations_id)
+                    firma_id = fundet[0]
+                self._firma_cache[pnummer] = (int(firma_id), str(krop.get("Navn") or ""))
+        except LaasTimeout as fejl:
+            raise ForbigaaendeFejl(f"Institutionen oprettes af en anden worker lige nu: {fejl}") \
+                from fejl
+        log.info("Institution med P-nummer %s oprettet som firma i SBSYS (id %s)",
+                 pnummer, firma_id)
+        return int(firma_id)
+
+    def _firma_krop(self, pnummer: str, data: dict[str, Any]) -> dict[str, Any]:
+        """FirmaDtoV11 som SBSYS' brugerflade selv sender (RequestLog 16-12-2026):
+        navn, CVR, P-nummer, beliggenhedsadresse og hovedbranche."""
+        e = self.k.endpoints
+        adresse = {k: v for k, v in {
+            "Adresse1": data.get("vej"),
+            "HusNummer": data.get("husnr"),
+            "Etage": data.get("etage"),
+            "DoerBetegnelse": data.get("doer"),
+            "PostNummer": data.get("postnr"),
+            "PostDistrikt": data.get("by"),
+            "LandeKode": data.get("land") or "DK",
+            "ErBeskyttet": False,
+        }.items() if v is not None}
+        krop: dict[str, Any] = {
+            e.felt("firma", "navn"): data["navn"],
+            e.felt("firma", "cvr"): self.k.kodelister.slaa_op(FIRMA_LISTE, pnummer,
+                                                              paakraevet=False),
+            e.felt("firma", "pnummer"): pnummer,
+            "ErJuridiskEnhed": False,
+            "Reklamebeskyttelse": False,
+            "TilmeldtDigitalPost": False,
+            "Adresse": adresse,
+        }
+        if (branche := self._branche(data.get("branchekode"))) is not None:
+            krop["Branche"] = branche
+        return {k: v for k, v in krop.items() if v is not None}
+
+    def _branche(self, kode: Any) -> dict[str, Any] | None:
+        """Branchen fra SBSYS' egen liste (Id, Nummer, Navn), eller None.
+        Findes koden ikke dér, oprettes firmaet uden branche."""
+        if kode is None:
+            return None
+        if self._brancher is None:
+            try:
+                op = self.k.endpoints.operation("hent_brancher")
+                svar = self.k.klient.kald(op.metode, op.sti, operation="hent_brancher",
+                                          forventede_status=op.forventede_status)
+                self._brancher = [b for b in self.k.endpoints.soegningstraef(svar.krop)
+                                  if isinstance(b, dict)]
+            except (PermanentFejl, ForbigaaendeFejl) as fejl:
+                log.warning("Branchelisten kunne ikke hentes - firmaet oprettes uden branche: %s",
+                            fejl)
+                self._brancher = []
+        for b in self._brancher:
+            if str(b.get("Nummer")) == str(kode) and b.get("Id") is not None:
+                return {"Id": b["Id"], "Nummer": b.get("Nummer"), "Navn": b.get("Navn")}
+        return None
 
     def _ansvarlig(self, raekke: dict[str, Any]) -> str | None:
         """Sagsbehandleren som SBSYS-bruger-id.
@@ -985,10 +1204,14 @@ class SagLoader(Loader[Sag]):
         vaerdi, er_firma = nummer
         part_id = part.get(e.felt("part", "part_id"))
 
-        kriterier = e.byg_payload("sagssoegning", {
+        soegning: dict[str, Any] = {
             "titel": objekt.titel,
             ("primaert_firma" if er_firma else "primaer_person"): vaerdi,
-        })
+        }
+        if er_firma and self._firma_soegenavn.get(objekt.kilde_noegle):
+            # Kommunens institutioner deler ét CVR-nummer (20-12-2026).
+            soegning["primaert_firma_navn"] = self._firma_soegenavn[objekt.kilde_noegle]
+        kriterier = e.byg_payload("sagssoegning", soegning)
         # SBSYS' søgning er en POST med kriterierne i kroppen, ikke en GET
         # med query-parametre (en GET giver 405), og paging-felterne SKAL
         # med. Parterne kommer kun med i resultatet, når der bedes om dem.
@@ -1005,6 +1228,15 @@ class SagLoader(Loader[Sag]):
             r for r in e.soegningstraef(svar.krop)
             if _samme_sag(r, objekt.titel, part_id, e.felt("part", "part_id"))
         ]
+        # En sag konverteringen allerede har koblet til en ANDEN GO-sag, er
+        # aldrig den tabte (20-12-2026). Uden det ville en gruppes næste sag -
+        # samme institution, samme titel - blive lagt i den første sag. Det
+        # samme gælder to sager af samme type på samme barn.
+        idmap = getattr(self.k, "idmap", None)
+        if traef and idmap is not None:
+            kendte = idmap.kendte_sbsys_id(
+                Objekttype.SAG, [str(_foerste(r, "Id", "id", "SagId")) for r in traef])
+            traef = [r for r in traef if str(_foerste(r, "Id", "id", "SagId")) not in kendte]
         if len(traef) == 1:
             return str(_foerste(traef[0], "Id", "id", "SagId") or "") or None
         return None

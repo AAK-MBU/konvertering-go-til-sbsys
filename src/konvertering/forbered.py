@@ -46,9 +46,11 @@ class Kilde:
 # Se src/konvertering/tilbudsfelter.py og src/konvertering/loaders/elm.py.
 #   boerneterapi_delforloeb  <GO-mappe> -> delforløbets navn i SBSYS
 #   udelad_sag         GOSagsID -> handling ignorer: sagen konverteres ikke
+#   gruppe_pnummer     GO's gruppe (Cases.Gruppe uden "Gruppe: ") -> P-nummer
+#   pnummer_firma      P-nummer -> CVR-nummer; navn og adresse fra CVR i sbsys_tekst
 HAANDHOLDTE = frozenset({"tilbudsfelt", "tilbudsfeltvaerdi", "elm_delforloeb", "udelad_sag",
                          "boerneterapi_delforloeb", "elm_institution", "elm_skabelon",
-                         "elm_behandler"})
+                         "elm_behandler", "gruppe_pnummer", "pnummer_firma"})
 
 # GO's kolonnenavne ender på _go; det er bevidst, så man kan se hvilken
 # side af mapningen man står på, når man læser en SELECT.

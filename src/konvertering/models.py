@@ -84,6 +84,10 @@ class Sag(KanoniskObjekt):
     # Lægges på sagens adgangsliste (Personer) efter oprettelsen - IKKE i
     # SBSYS' felt for supplerende sagsbehandlere. Ukendte springes over.
     supplerende: list[str] = Field(default_factory=list)
+    # Gruppeforløb og andre PPR-sager uden CPR i en gruppe (20-12-2026):
+    # institutionens P-nummer. Institutionen bliver sagens primære part som
+    # firma - i stedet for et barn. None = sagen har ingen gruppe-part.
+    firma_pnummer: str | None = None
 
     @property
     def objekttype(self) -> Objekttype:

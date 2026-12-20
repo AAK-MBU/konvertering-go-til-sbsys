@@ -36,6 +36,9 @@ _FILNAVN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 class Opslag:
     sbsys_vaerdi: str | None
     handling: str
+    # Læsehjælpen fra CSV'en. Kun få lister bruger den til noget: pnummer_firma
+    # har firmaets navn og adresse her (20-12-2026).
+    sbsys_tekst: str | None = None
 
 
 class Kodelister:
@@ -73,10 +76,12 @@ class Kodelister:
     @classmethod
     def fra_db(cls, db: Database) -> Kodelister:
         raekker = db.hent_alle(
-            "SELECT liste, go_vaerdi, sbsys_vaerdi, handling FROM map.kodeliste WHERE gyldig = 1"
+            "SELECT liste, go_vaerdi, sbsys_vaerdi, sbsys_tekst, handling "
+            "FROM map.kodeliste WHERE gyldig = 1"
         )
         poster = {
-            (r["liste"], r["go_vaerdi"]): Opslag(r["sbsys_vaerdi"], r["handling"])
+            (r["liste"], r["go_vaerdi"]): Opslag(r["sbsys_vaerdi"], r["handling"],
+                                                 r.get("sbsys_tekst"))
             for r in raekker
         }
         log.info("Indlæste %d mapping-poster", len(poster))
@@ -129,6 +134,14 @@ class Kodelister:
                 raise ManglerMapping(liste, str(go_vaerdi))
             return None
         return post.sbsys_vaerdi
+
+    def tekst(self, liste: str, go_vaerdi: str | None) -> str | None:
+        """Rækkens sbsys_tekst, eller None. Uden handling-reglerne: det er
+        læsehjælp eller data til et opslag, ikke en oversættelse."""
+        if go_vaerdi is None:
+            return None
+        post = self._poster.get((liste, str(go_vaerdi)))
+        return post.sbsys_tekst if post is not None else None
 
     def findes(self, liste: str, go_vaerdi: str) -> bool:
         """Har listen en række med netop denne GO-værdi (uanset handling)?"""
