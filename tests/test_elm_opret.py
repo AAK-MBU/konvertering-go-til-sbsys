@@ -249,6 +249,15 @@ def test_lukket_mappe_registreres_som_digital_mappe():
     assert kw["gensend_usikre"] is False
 
 
+def test_registreringen_sker_under_laas():
+    """De to sidste undermapper kan blive færdige samtidig."""
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    loader.luk_digital_mappe(NR)
+    assert "konv-dmreg-900" in v.laase
+
+
 def test_allerede_registreret_registreres_ikke_igen():
     v = Verden()
     loader = v.loader()

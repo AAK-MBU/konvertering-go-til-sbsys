@@ -384,39 +384,22 @@ class SagLoader(Loader[Sag]):
 
         Slår op først: er den registreret (fx ved genkørsel), sker intet. En
         fejl afviser ikke sagen - den findes og er lukket - men står som
-        advarsel 'dm_ikke_registreret', og næste kørsel prøver igen."""
+        advarsel 'dm_ikke_registreret', og næste kørsel prøver igen.
+
+        Under en lås pr. sag: bliver barnets sidste to undermapper færdige
+        samtidig, ser begge "alt er inde" - uden låsen kunne mappen blive
+        registreret to gange."""
         noegle = objekt.kilde_noegle
         klient = getattr(self.k, "core_klient", None)
-        e = self.k.endpoints
         kontekst = {"objekt_type": "sag", "kilde_noegle": noegle}
         try:
             if klient is None:
                 raise PermanentFejl("SBSYS_CORE_BASE_URL er ikke sat - core-API'et kan ikke kaldes")
             type_, inst_id = self._dm_institution(objekt)
-            hent = e.operation("hent_digitale_mapper")
-            fundne = klient.kald(hent.metode, hent.sti, operation="hent_digitale_mapper",
-                                 json={"sagIds": [int(sag_id)]},
-                                 forventede_status=hent.forventede_status, kontekst=kontekst).krop
-            if any(isinstance(f, dict) and str(f.get("sagId")) == str(sag_id)
-                   for f in (fundne if isinstance(fundne, list) else [])):
-                log.info("ELM: sag %s er allerede registreret som digital mappe", sag_id)
-                return
-            op = e.operation("hent_sag", sag_id=sag_id)
-            sag = self.k.klient.kald(op.metode, op.sti, operation="hent_sag",
-                                     forventede_status=op.forventede_status,
-                                     kontekst=kontekst).krop
-            person_id = ((sag or {}).get("PrimaryPart") or {}).get("PartId") \
-                if isinstance(sag, dict) else None
-            if not person_id:
-                raise PermanentFejl(f"Sag {sag_id} har ingen primær part at registrere mappen på")
-            reg = e.operation("registrer_digital_mappe")
-            klient.kald(reg.metode, reg.sti, operation="registrer_digital_mappe",
-                        json={"sagId": int(sag_id), "personId": int(person_id),
-                              "institutionType": type_, "institutionId": inst_id,
-                              "gruppe": self._dm_gruppe(self._elm_soeskende(objekt))},
-                        forventede_status=reg.forventede_status, gensend_usikre=False,
-                        kontekst=kontekst)
-            log.info("ELM: sag %s registreret som digital mappe (%s %s)", sag_id, type_, inst_id)
+            with self._laas(f"konv-dmreg-{sag_id}"):
+                self._registrer_under_laas(objekt, sag_id, klient, type_, inst_id, kontekst)
+        except LaasTimeout:
+            log.info("ELM: sag %s registreres af en anden worker lige nu", sag_id)
         except (VaertsnavnFejl, CertifikatFejl):
             raise
         except (PermanentFejl, ForbigaaendeFejl, ValideringsFejl) as fejl:
@@ -425,6 +408,34 @@ class SagLoader(Loader[Sag]):
             self._afvis(noegle, "dm_ikke_registreret", "advarsel",
                         f"Mappen er oprettet og lukket (sag {sag_id}), men ikke registreret som "
                         f"digital mappe: {maskér(str(fejl))}", felt="digital_mappe", vaerdi=None)
+
+    def _registrer_under_laas(self, objekt: Sag, sag_id: str, klient: Any, type_: str,
+                              inst_id: int, kontekst: dict[str, Any]) -> None:
+        e = self.k.endpoints
+        hent = e.operation("hent_digitale_mapper")
+        fundne = klient.kald(hent.metode, hent.sti, operation="hent_digitale_mapper",
+                             json={"sagIds": [int(sag_id)]},
+                             forventede_status=hent.forventede_status, kontekst=kontekst).krop
+        if any(isinstance(f, dict) and str(f.get("sagId")) == str(sag_id)
+               for f in (fundne if isinstance(fundne, list) else [])):
+            log.info("ELM: sag %s er allerede registreret som digital mappe", sag_id)
+            return
+        op = e.operation("hent_sag", sag_id=sag_id)
+        sag = self.k.klient.kald(op.metode, op.sti, operation="hent_sag",
+                                 forventede_status=op.forventede_status,
+                                 kontekst=kontekst).krop
+        person_id = ((sag or {}).get("PrimaryPart") or {}).get("PartId") \
+            if isinstance(sag, dict) else None
+        if not person_id:
+            raise PermanentFejl(f"Sag {sag_id} har ingen primær part at registrere mappen på")
+        reg = e.operation("registrer_digital_mappe")
+        klient.kald(reg.metode, reg.sti, operation="registrer_digital_mappe",
+                    json={"sagId": int(sag_id), "personId": int(person_id),
+                          "institutionType": type_, "institutionId": inst_id,
+                          "gruppe": self._dm_gruppe(self._elm_soeskende(objekt))},
+                    forventede_status=reg.forventede_status, gensend_usikre=False,
+                    kontekst=kontekst)
+        log.info("ELM: sag %s registreret som digital mappe (%s %s)", sag_id, type_, inst_id)
 
     def _elm_payload(self, objekt: Sag) -> dict[str, Any]:
         """Find mappen (kun læsning). Payloaden viser hvilken mappe der blev
