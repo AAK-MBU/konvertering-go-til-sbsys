@@ -353,6 +353,9 @@ class Settings:
             kodeord=os.environ.get("SBSYS_PASSWORD") or None,
             scope=os.environ.get("SBSYS_SCOPE") or None,
             statisk_token=os.environ.get("SBSYS_TOKEN") or None,
+            # Store filer (50+ MB) nåede ikke frem på 60 sekunder, mens SBSYS
+            # var langsom (21-12-2026). Nu kan det sættes i .env.
+            timeout_sekunder=float(os.environ.get("SBSYS_TIMEOUT_SEKUNDER", "60")),
             maks_forsoeg=int(os.environ.get("SBSYS_MAKS_FORSOEG", "5")),
             maks_samtidige=int(os.environ.get("SBSYS_MAKS_SAMTIDIGE", "4")),
             kald_pr_sekund=float(os.environ.get("SBSYS_KALD_PR_SEKUND", "8")),

@@ -43,6 +43,18 @@ def test_maskering_fjerner_persondata(ind, ud):
     assert maskér(ind) == ud
 
 
+@pytest.mark.parametrize("ind", [
+    "journaliser: HTTP 400 — En krypteret mail kan ikke journaliseres. Emnet på mailen er: "
+    "'Revisitation af Anna Hansen (cpr nr 010190-1234)', CorrelationID: mbu-konv-1,2",
+    "En krypteret mail kan ikke journaliseres. Emnet på mailen er: 'Att. Ib's mor'",
+])
+def test_maskering_fjerner_mailens_emne(ind):
+    ud = maskér(ind)
+    assert "Anna" not in ud and "Ib" not in ud and "1234" not in ud
+    assert "Emnet på mailen er: <emne fjernet>" in ud
+    assert "krypteret mail" in ud  # oversigten genkender stadig fejlen
+
+
 def test_maskering_taaler_none():
     assert maskér(None) == ""
 

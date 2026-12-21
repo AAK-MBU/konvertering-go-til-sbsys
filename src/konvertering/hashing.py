@@ -19,6 +19,13 @@ from typing import Any
 _CPR = re.compile(r"\b(\d{6})[- ]?(\d{4})\b")
 _CVR = re.compile(r"\b(\d{8})\b")
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+# SBSYS gentager mailens emne, når den afviser en krypteret mail (HTTP 400
+# "... Emnet på mailen er: '<emne>', CorrelationID: ..."). Emnet kan rumme
+# barnets og medarbejderes navne (set 21-12-2026), og navne kan ikke
+# genkendes som CPR/e-mail kan. Så fjernes hele emnet. Det kan selv
+# indeholde apostroffer: det slutter først ved ", CorrelationID" eller tekstens slutning.
+_MAILEMNE = re.compile(r"(Emnet på mailen er:\s*)'.*?'(?=\s*,\s*CorrelationID|\s*$)",
+                       re.IGNORECASE | re.DOTALL)
 
 
 def _normaliser(vaerdi: Any) -> Any:
@@ -61,7 +68,7 @@ def fil_sha256(sti: Path, blok: int = 1024 * 1024) -> str:
 
 
 def maskér(tekst: str | None) -> str:
-    """Fjern CPR, CVR og e-mail fra tekst der skal i en logfil.
+    """Fjern CPR, CVR, e-mail og mail-emner fra tekst der skal i en logfil.
 
     Konverteringen håndterer børne- og ungesager. Logfiler ender i
     Automation Server og i drift-værktøjer, og der må der ikke ligge
@@ -69,7 +76,8 @@ def maskér(tekst: str | None) -> str:
     """
     if not tekst:
         return ""
-    ud = _CPR.sub(lambda m: f"{m.group(1)}-XXXX", tekst)
+    ud = _MAILEMNE.sub(r"\1<emne fjernet>", tekst)
+    ud = _CPR.sub(lambda m: f"{m.group(1)}-XXXX", ud)
     ud = _EMAIL.sub("<email>", ud)
     ud = _CVR.sub("<cvr>", ud)
     return ud
