@@ -50,7 +50,8 @@ class Kilde:
 #   pnummer_firma      P-nummer -> CVR-nummer; navn og adresse fra CVR i sbsys_tekst
 HAANDHOLDTE = frozenset({"tilbudsfelt", "tilbudsfeltvaerdi", "elm_delforloeb", "udelad_sag",
                          "boerneterapi_delforloeb", "elm_institution", "elm_skabelon",
-                         "elm_behandler", "gruppe_pnummer", "pnummer_firma"})
+                         "elm_behandler", "gruppe_pnummer", "pnummer_firma",
+                         "elm_institution_id"})
 
 # GO's kolonnenavne ender på _go; det er bevidst, så man kan se hvilken
 # side af mapningen man står på, når man læser en SELECT.

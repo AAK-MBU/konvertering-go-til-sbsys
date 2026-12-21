@@ -53,6 +53,7 @@ from konvertering.sagskoersel import (
     boelgens_sager,
     forventede_antal,
     skal_i_koeen,
+    tomme_lukkede_mapper,
     workitem_data,
     workitem_reference,
     workitem_udfald,
@@ -165,10 +166,11 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
     i_koeen = _referencer_i_koeen(workqueue)
 
     forventet = forventede_antal(db, boelge=valgt_boelge)
+    tomme_lukkede = tomme_lukkede_mapper(db, valgt_boelge)
     antal = allerede = tomme = 0
     for raekke in boelgens_sager(db, valgt_boelge):
         noegle = str(raekke["kilde_noegle"])
-        if not skal_i_koeen(raekke, forventet):
+        if not skal_i_koeen(raekke, forventet, tomme_lukkede):
             tomme += 1
             continue
         reference = workitem_reference(raekke.get("boelge"), noegle)
@@ -183,6 +185,9 @@ async def populate_queue(workqueue: Workqueue, settings: Settings, valgt_boelge:
              antal, valgt_boelge, allerede)
     if tomme:
         log.info("%d tomme ELM-undermapper er ikke lagt i køen", tomme)
+    if tomme_lukkede:
+        log.info("%d helt tomme, lukkede ELM-mapper oprettes alligevel (én undermappe hver)",
+                 len(tomme_lukkede))
     db.luk()
     if antal == 0 and allerede == 0:
         # En tom kø ser ud som en vellykket kørsel i enhver rapport.

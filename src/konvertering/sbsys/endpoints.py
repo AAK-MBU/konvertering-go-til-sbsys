@@ -93,6 +93,12 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
     # fundet hos Serviceplatformen, 406 = CPR ikke 10/11 tegn (dok. 01-12-2026).
     "sbsip_person":     Operation("PUT",  "/resources/person/sbsys", (200,)),          # [s]
     "hent_delforloeb":  Operation("GET",  "/api/sag/{sag_id}/delforloeb", (200,)),      # [v]
+    # Digitale mapper i CORE-API'et (anden vært, SBSYS_CORE_BASE_URL). En sag
+    # bliver først en rigtig digital mappe, når den er registreret her: barn,
+    # institution og gruppe (klasse/stue). Uden registreringen ser SBSYS den
+    # ikke som en DM. Bekræftet i prod 21-12-2026 (sag 92115).
+    "registrer_digital_mappe": Operation("POST", "/api/digitalmappe", (200, 201)),   # [v]
+    "hent_digitale_mapper":    Operation("POST", "/api/digitalmappe/by-sag-ids", (200,)),  # [v] kun læsning
     "tilknyt_kladde_delforloeb": Operation(
         "POST", "/api/delforloeb/{delforloeb_id}/kladde", (200, 201, 204)),          # [s]
     # Kladder. Et dokument paa en sag i SBSYS er enten journaliseret eller

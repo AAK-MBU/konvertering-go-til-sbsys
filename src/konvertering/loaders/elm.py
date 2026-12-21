@@ -7,7 +7,11 @@ specialdagtilbud/specialklub", og mappens delforløb findes allerede.
 
 Det gælder de ÅBNE. Er alle barnets undermapper på institutionen lukkede i GO,
 har SBSYS ingen mappe, og sagstrinnet opretter den (16-12-2026) - se
-SagLoader._opret_digital_mappe. Tomme undermapper springes over.
+SagLoader._opret_digital_mappe. Den registreres bagefter i core-API'et
+(barn, institution, gruppe), når den lukkes - ellers er den ingen rigtig DM.
+Tomme undermapper springes over, MEDMINDRE hele barnets mappe er lukket og
+tom: så oprettes den alligevel, for overblikkets skyld (besluttet 21-12-2026),
+af den første undermappe.
 
 For de åbne oprettes der INGEN sag. Sagstrinnet finder mappen og skriver dens id
 i konv.id_map som ELM-rækkens "sag"; dokumenttrinnet lægger dokumenterne i
@@ -42,6 +46,13 @@ DELFORLOEB_LISTE = "elm_delforloeb"
 INSTITUTION_LISTE = "elm_institution"
 SKABELON_LISTE = "elm_skabelon"
 BEHANDLER_LISTE = "elm_behandler"
+# GO's institutionsnummer -> SBSYS' egen institution (sbsys_vaerdi = id, sbsys_tekst =
+# institutionType). Fra SbsysNetDrift_BoernOgUnge External*Reference.ExternalKey
+# (LIS' nøgler = GO's numre), 21-12-2026. Bruges til at registrere de mapper vi opretter.
+INSTITUTION_ID_LISTE = "elm_institution_id"
+# Skabelonens type -> institutionType i core-API'et (DigitalMappe.InstitutionType 0/1/2).
+DM_INSTITUTIONSTYPE = {"1": "Uddannelse", "4": "Uddannelse", "2": "DagtilbudAfdeling",
+                       "5": "DagtilbudAfdeling", "3": "Klub", "6": "Klub"}
 SKABELON_TYPER = {"1": "skole", "2": "dagtilbud", "3": "klub", "4": "specialskole",
                   "5": "specialdagtilbud", "6": "specialklub"}
 # konv.id_map.sbsys_nummer på de mapper konverteringen selv har oprettet.

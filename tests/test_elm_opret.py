@@ -27,9 +27,18 @@ class Verden:
         self.mapper, self.fejl, self.kald_log, self.laase = list(mapper), fejl, [], []
         self.idmap_: dict[str, tuple[str, str]] = {}
         self.dokumenter, self.mangler = 3, 0
+        # Hele barnemappen (alle undermapper) og core-API'et (21-12-2026).
+        self.mappe_dokumenter, self.hovedgrupper = 3, {}
+        self.registrerede: list[dict] = []
+        self.reg_fejl = None
 
     # database
     def hent_en(self, sql, *p):
+        if "foerste" in sql:
+            assert p[:3] == p[3:] == ("ELM-2024-000001-", CPR, "751090")
+            return {"foerste": min(self.raekker),
+                    "aabne": sum(1 for x in self.raekker.values() if x != "Lukket"),
+                    "dokumenter": self.mappe_dokumenter}
         if "FROM stg.part" in sql:
             return {"part_type": "person", "cpr": CPR, "cvr": None, "navn": "GO Navn"}
         if "LEFT   JOIN konv.id_map" in sql:
@@ -43,7 +52,8 @@ class Verden:
     def hent_alle(self, sql, *p):
         assert p == ("ELM-2024-000001-", CPR, "751090")
         return [{"kilde_noegle": n, "status_go": s, "sbsys_id": self.idmap_.get(n, (None, None))[0],
-                 "sbsys_nummer": self.idmap_.get(n, (None, None))[1]}
+                 "sbsys_nummer": self.idmap_.get(n, (None, None))[1],
+                 "hovedgruppe": self.hovedgrupper.get(n, "G1")}
                 for n, s in self.raekker.items()]
 
     def udfoer(self, *_a):
@@ -64,6 +74,15 @@ class Verden:
             krop = {"Results": self.mapper}
         elif sti == "/api/person/search":
             krop = {"Results": [{"Id": 55, "Navn": "Barn Barnesen"}]}
+        elif sti == "/api/digitalmappe/by-sag-ids":
+            krop = [r for r in self.registrerede if r["sagId"] in kw["json"]["sagIds"]]
+        elif sti == "/api/digitalmappe":
+            if self.reg_fejl:
+                raise self.reg_fejl
+            self.registrerede.append(kw["json"])
+            krop = {"id": 1, **kw["json"]}
+        elif metode == "GET" and sti == "/api/sag/900":
+            krop = {"Id": 900, "PrimaryPart": {"PartId": 55, "PartType": "Person"}}
         elif sti == "/api/sag/template":
             if self.fejl:
                 raise self.fejl
@@ -78,16 +97,19 @@ class Verden:
                 "status_go": self.raekker[noegle],
                 "raa_json": json.dumps({"Institution": "751090"})}
 
-    def loader(self, **lister):
+    def loader(self, core=True, inst_id="7228", inst_type="Uddannelse", **lister):
         m = {("elm_institution", "751090"): "Langagerskolen", ("elm_skabelon", "751090"): "4",
              ("elm_behandler", "751090"): "1285", ("sagsstatus", "Lukket|ELM"): "4",
              ("sagsstatus", "Lukket"): "3", ("sagsstatus", "Åben"): "6"}
         for k, v in lister.items():
             m[(k, "751090")] = v
+        poster = {k: Opslag(v, "map") for k, v in m.items() if v}
+        if inst_id:
+            poster[("elm_institution_id", "751090")] = Opslag(inst_id, "map", inst_type)
         return SagLoader(SimpleNamespace(
             db=self, klient=self, sbsip_klient=None, endpoints=Endpoints(), run_id=1,
-            boelge="digitale-mapper",
-            kodelister=Kodelister({k: Opslag(v, "map") for k, v in m.items() if v}),
+            boelge="digitale-mapper", core_klient=self if core else None,
+            kodelister=Kodelister(poster),
             idmap=SimpleNamespace(
                 markér_indlaest=lambda _t, n, i, t: self.idmap_.__setitem__(n, (i, t)),
                 hent=lambda _t, n: SimpleNamespace(sbsys_id=self.idmap_[n][0],
@@ -189,8 +211,10 @@ def test_lukkes_naar_alle_dokumenter_er_inde():
     assert loader.luk_digital_mappe(NR) is False
     v.mangler = 0
     assert loader.luk_digital_mappe(NR) is True
-    metode, sti, krop, _ = v.kald_log[-1]
-    assert (metode, sti) == ("PUT", "/api/sag/900/status") and krop["SagsStatusID"] == 4
+    stier = [(k[0], k[1]) for k in v.kald_log]
+    put = stier.index(("PUT", "/api/sag/900/status"))
+    assert v.kald_log[put][2]["SagsStatusID"] == 4
+    assert put < stier.index(("POST", "/api/digitalmappe")), "registreres EFTER lukningen"
 
 
 def test_titel_og_praefiks():
@@ -208,3 +232,122 @@ def test_listerne_daekker_de_samme_numre():
         assert all(x["sbsys_vaerdi"] for x in r)
         numre.append({x["go_vaerdi"] for x in r})
     assert numre[0] == numre[1] == numre[2] and "751090" in numre[0]
+
+
+# -- Registrering som digital mappe i core-API'et (21-12-2026) -------------
+
+def test_lukket_mappe_registreres_som_digital_mappe():
+    """Som testet på sag 92115: barn, institution, type og gruppe."""
+    v = Verden()
+    v.hovedgrupper = {"ELM-2024-000001-002": "G1", "ELM-2024-000001-001": "G1"}
+    loader = v.loader()
+    v.koer(loader)
+    assert loader.luk_digital_mappe(NR) is True
+    assert v.registrerede == [{"sagId": 900, "personId": 55, "institutionType": "Uddannelse",
+                               "institutionId": 7228, "gruppe": "G1"}]
+    (_, _, _, kw), = [k for k in v.kald_log if k[1] == "/api/digitalmappe"]
+    assert kw["gensend_usikre"] is False
+
+
+def test_allerede_registreret_registreres_ikke_igen():
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    loader.luk_digital_mappe(NR)
+    loader.luk_digital_mappe(NR)
+    assert len(v.registrerede) == 1
+
+
+def test_fejl_ved_registrering_afviser_ikke_mappen():
+    from konvertering.sbsys.errors import PermanentFejl
+    v = Verden()
+    v.reg_fejl = PermanentFejl("registrer_digital_mappe: HTTP 500")
+    afvist = []
+    loader = v.loader()
+    loader._afvis = lambda n, regel, *a, **kw: afvist.append(regel)
+    v.koer(loader)
+    assert loader.luk_digital_mappe(NR) is True
+    assert afvist == ["dm_ikke_registreret"] and not v.registrerede
+    v.reg_fejl = None
+    loader.luk_digital_mappe(NR)
+    assert len(v.registrerede) == 1, "næste kørsel prøver igen"
+
+
+def test_payload_viser_registreringen():
+    v = Verden()
+    loader = v.loader()
+    p = loader.payload(loader.byg(v.raekke()))
+    assert p[DM_OPRET] == {"institution": "Langagerskolen", "institution_type": "Uddannelse",
+                           "institution_id": 7228, "gruppe": "G1"}
+
+
+def test_uden_institution_i_sbsys_oprettes_mappen_ikke():
+    v = Verden()
+    loader = v.loader(inst_id=None)
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(loader.byg(v.raekke()))
+    assert e.value.regel == "elm_institution_ukendt" and e.value.vaerdi == "751090"
+    assert not v.oprettelser()
+
+
+def test_forkert_institutionstype_oprettes_ikke():
+    v = Verden()
+    loader = v.loader(inst_type="Klub")
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(loader.byg(v.raekke()))
+    assert e.value.regel == "elm_institution_type"
+
+
+def test_uden_core_api_oprettes_mappen_ikke():
+    v = Verden()
+    loader = v.loader(core=False)
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(loader.byg(v.raekke()))
+    assert e.value.regel == "dm_kan_ikke_registreres"
+
+
+@pytest.mark.parametrize("grupper, forventet", [
+    ({"a-001": "X1", "a-002": "X1", "a-003": "X2"}, "X1"),   # hyppigst
+    ({"a-001": "X1", "a-002": "X2"}, "X2"),                  # lige mange: den seneste
+    ({"a-001": "", "a-002": None}, None),
+])
+def test_gruppe_er_hovedgruppen(grupper, forventet):
+    soeskende = [{"kilde_noegle": n, "hovedgruppe": g} for n, g in grupper.items()]
+    assert SagLoader._dm_gruppe(soeskende) == forventet
+
+
+# -- Helt tomme, lukkede mapper oprettes alligevel (21-12-2026) ------------
+
+def test_helt_tom_lukket_mappe_oprettes_af_den_foerste_undermappe():
+    v = Verden()
+    v.dokumenter = v.mappe_dokumenter = 0
+    loader = v.loader()
+    assert v.koer(loader)[0] == "900"
+    with pytest.raises(UdeladtMedVilje):
+        loader.byg(v.raekke("ELM-2024-000001-002"))
+    assert len(v.oprettelser()) == 1
+    assert loader.luk_digital_mappe(NR) is True
+    assert len(v.registrerede) == 1
+
+
+def test_tom_undermappe_i_en_mappe_med_dokumenter_springes_over():
+    v = Verden()
+    v.dokumenter, v.mappe_dokumenter = 0, 5
+    with pytest.raises(UdeladtMedVilje):
+        v.loader().byg(v.raekke())
+
+
+def test_tom_mappe_med_en_aaben_undermappe_springes_over():
+    """Den åbne findes allerede i SBSYS."""
+    v = Verden(statusser=("Lukket", "Åben"))
+    v.dokumenter = v.mappe_dokumenter = 0
+    with pytest.raises(UdeladtMedVilje):
+        v.loader().byg(v.raekke())
+
+
+def test_koeen_tager_den_foerste_tomme_lukkede_med():
+    tom = {"kilde_noegle": NR, "organisering_go": "ELM"}
+    assert not skal_i_koeen(tom, {})
+    assert skal_i_koeen(tom, {}, {NR})
+    assert not skal_i_koeen({"kilde_noegle": "ELM-2024-000001-002", "organisering_go": "ELM"},
+                            {}, {NR})

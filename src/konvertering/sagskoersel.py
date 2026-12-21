@@ -294,12 +294,38 @@ def boelgens_sager(db: Any, boelge: str) -> Any:
     return db.hent_i_sider("stg.sag", " AND boelge = ?", parametre=(boelge,))
 
 
-def skal_i_koeen(raekke: dict[str, Any], forventet: dict[str, dict[str, int]]) -> bool:
+def skal_i_koeen(raekke: dict[str, Any], forventet: dict[str, dict[str, int]],
+                 tomme_lukkede: frozenset[str] | set[str] = frozenset()) -> bool:
     """Tomme ELM-undermapper lægges ikke i køen: 680.000 af 817.000 har ingen
-    dokumenter, og der er intet at flytte (16-12-2026)."""
+    dokumenter, og der er intet at flytte (16-12-2026).
+
+    Undtagen den første undermappe i en barnemappe, der er helt lukket og helt
+    tom: den mappe oprettes alligevel, for overblikkets skyld (21-12-2026).
+    ``tomme_lukkede`` er de undermapper, fra tomme_lukkede_mapper()."""
     if (raekke.get("organisering_go") or "").strip().upper() != "ELM":
         return True
-    return bool(forventet.get(str(raekke["kilde_noegle"]), {}).get("dokumenter"))
+    noegle = str(raekke["kilde_noegle"])
+    return bool(forventet.get(noegle, {}).get("dokumenter")) or noegle in tomme_lukkede
+
+
+_TOMME_LUKKEDE = """
+WITH d AS (SELECT sag_noegle, n = COUNT(*) FROM stg.dokument GROUP BY sag_noegle)
+SELECT foerste = MIN(s.kilde_noegle)
+FROM   stg.sag s
+LEFT   JOIN d ON d.sag_noegle = s.kilde_noegle
+WHERE  s.organisering_go = N'ELM' AND s.boelge = ?
+GROUP  BY LEFT(s.kilde_noegle, LEN(s.kilde_noegle) - CHARINDEX('-', REVERSE(s.kilde_noegle)) + 1),
+          s.primaer_part_noegle, JSON_VALUE(s.raa_json, '$.Institution')
+HAVING SUM(CASE WHEN ISNULL(s.status_go, N'') <> N'Lukket' THEN 1 ELSE 0 END) = 0
+   AND SUM(ISNULL(d.n, 0)) = 0
+"""
+
+
+def tomme_lukkede_mapper(db: Any, boelge: str) -> set[str]:
+    """Første undermappe i hver ELM-barnemappe, der er helt lukket og helt tom
+    i GO - de skal oprettes, selv om de er tomme (21-12-2026). Ét opslag for
+    hele bølgen."""
+    return {str(r["foerste"]) for r in db.hent_alle(_TOMME_LUKKEDE, boelge) if r.get("foerste")}
 
 
 def workitem_reference(boelge: str | None, sag_noegle: str) -> str:

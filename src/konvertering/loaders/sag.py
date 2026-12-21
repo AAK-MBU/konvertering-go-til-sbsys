@@ -26,7 +26,9 @@ from .base import Loader, boelge_filter
 from .brugere import BrugerOpslag, find_az, logon
 from .elm import (
     BEHANDLER_LISTE,
+    DM_INSTITUTIONSTYPE,
     ELM,
+    INSTITUTION_ID_LISTE,
     INSTITUTION_LISTE,
     OPRETTET,
     SKABELON_LISTE,
@@ -306,12 +308,12 @@ class SagLoader(Loader[Sag]):
         except ValueError:
             raa = {}
         noegle = str(raekke["kilde_noegle"])
+        nummer = str(raa.get("Institution") or "").strip()
         antal = self.k.db.hent_en("SELECT COUNT(*) AS antal FROM stg.dokument "
                                   "WHERE sag_noegle = CAST(? AS VARCHAR(200))", noegle)
-        if (antal or {}).get("antal") == 0:
+        if (antal or {}).get("antal") == 0 and not self._tom_lukket_mappes_foerste(raekke, nummer):
             raise UdeladtMedVilje("ELM-undermappen har ingen dokumenter")
         m = self.k.kodelister
-        nummer = str(raa.get("Institution") or "").strip()
         return Sag(
             kilde_noegle=noegle,
             titel=(raekke.get("titel") or "").strip() or "Uden titel",
@@ -324,6 +326,105 @@ class SagLoader(Loader[Sag]):
             elm_behandler=m.slaa_op(BEHANDLER_LISTE, nummer, paakraevet=False),
             status=m.slaa_op("sagsstatus", status_noegle(raekke, m), paakraevet=False),
         )
+
+    def _tom_lukket_mappes_foerste(self, raekke: dict[str, Any], nummer: str) -> bool:
+        """Er undermappen den første i en barnemappe, der er HELT lukket og HELT
+        tom i GO? Så oprettes mappen alligevel - lukket og uden dokumenter, for
+        overblikkets skyld (besluttet 21-12-2026). Kun den første undermappe
+        gør det; de andre tomme springes over, så mappen ikke oprettes to gange.
+        Åbne tomme mapper findes allerede i SBSYS og springes altid over."""
+        if (raekke.get("status_go") or "").strip() != "Lukket" or not nummer:
+            return False
+        mappe = (mappe_praefiks(str(raekke["kilde_noegle"])), raekke.get("primaer_part_noegle"),
+                 nummer)
+        r = self.k.db.hent_en(_TOM_LUKKET_MAPPE, *mappe, *mappe)
+        return bool(r) and not r.get("aabne") and not r.get("dokumenter") \
+            and r.get("foerste") == str(raekke["kilde_noegle"])
+
+    def _dm_institution(self, objekt: Sag) -> tuple[str, int]:
+        """(institutionType, institutionId) til registreringen i core-API'et.
+        Mangler institutionen i SBSYS - fx en lukket institution - eller passer
+        typen ikke til skabelonen, oprettes mappen ikke: den kunne ikke
+        registreres og ville ikke være en rigtig DM (21-12-2026)."""
+        m = self.k.kodelister
+        inst_id = m.slaa_op(INSTITUTION_ID_LISTE, objekt.elm_nummer, paakraevet=False)
+        type_ = m.tekst(INSTITUTION_ID_LISTE, objekt.elm_nummer)
+        if not inst_id or not type_:
+            raise ValideringsFejl(
+                f"Institution {objekt.elm_nummer} findes ikke som institution i SBSYS "
+                f"({INSTITUTION_ID_LISTE}) - mappen kan ikke registreres og oprettes ikke",
+                regel="elm_institution_ukendt", felt="institution", vaerdi=objekt.elm_nummer)
+        forventet = DM_INSTITUTIONSTYPE.get(str(objekt.elm_skabelon or ""))
+        if forventet and type_ != forventet:
+            raise ValideringsFejl(
+                f"Institution {objekt.elm_nummer} er '{type_}' i SBSYS, men skabelonen "
+                f"{objekt.elm_skabelon} kræver '{forventet}'",
+                regel="elm_institution_type", felt="institution", vaerdi=objekt.elm_nummer)
+        return type_, int(inst_id)
+
+    @staticmethod
+    def _dm_gruppe(soeskende: list[dict[str, Any]]) -> str | None:
+        """Gruppen (klasse/stue) til registreringen: GO's Hovedgruppe, som er
+        SBSYS' Gruppe (tjekket på ~300 børn 21-12-2026). Den hyppigste blandt
+        barnets undermapper; ved lighed den fra den seneste undermappe."""
+        vaerdier = [(str(s.get("kilde_noegle") or ""), str(s.get("hovedgruppe") or "").strip())
+                    for s in soeskende]
+        vaerdier = [(n, g) for n, g in vaerdier if g]
+        if not vaerdier:
+            return None
+        antal: dict[str, int] = {}
+        for _, g in vaerdier:
+            antal[g] = antal.get(g, 0) + 1
+        return max(vaerdier, key=lambda ng: (antal[ng[1]], ng[0]))[1]
+
+    def _registrer_digital_mappe(self, objekt: Sag, sag_id: str) -> None:
+        """Registrér en mappe vi har oprettet, som digital mappe i core-API'et
+        (POST /api/digitalmappe). Sker når den er lukket - præcis som testet på
+        sag 92115 21-12-2026, hvor adgangslisten var uændret bagefter.
+
+        Slår op først: er den registreret (fx ved genkørsel), sker intet. En
+        fejl afviser ikke sagen - den findes og er lukket - men står som
+        advarsel 'dm_ikke_registreret', og næste kørsel prøver igen."""
+        noegle = objekt.kilde_noegle
+        klient = getattr(self.k, "core_klient", None)
+        e = self.k.endpoints
+        kontekst = {"objekt_type": "sag", "kilde_noegle": noegle}
+        try:
+            if klient is None:
+                raise PermanentFejl("SBSYS_CORE_BASE_URL er ikke sat - core-API'et kan ikke kaldes")
+            type_, inst_id = self._dm_institution(objekt)
+            hent = e.operation("hent_digitale_mapper")
+            fundne = klient.kald(hent.metode, hent.sti, operation="hent_digitale_mapper",
+                                 json={"sagIds": [int(sag_id)]},
+                                 forventede_status=hent.forventede_status, kontekst=kontekst).krop
+            if any(isinstance(f, dict) and str(f.get("sagId")) == str(sag_id)
+                   for f in (fundne if isinstance(fundne, list) else [])):
+                log.info("ELM: sag %s er allerede registreret som digital mappe", sag_id)
+                return
+            op = e.operation("hent_sag", sag_id=sag_id)
+            sag = self.k.klient.kald(op.metode, op.sti, operation="hent_sag",
+                                     forventede_status=op.forventede_status,
+                                     kontekst=kontekst).krop
+            person_id = ((sag or {}).get("PrimaryPart") or {}).get("PartId") \
+                if isinstance(sag, dict) else None
+            if not person_id:
+                raise PermanentFejl(f"Sag {sag_id} har ingen primær part at registrere mappen på")
+            reg = e.operation("registrer_digital_mappe")
+            klient.kald(reg.metode, reg.sti, operation="registrer_digital_mappe",
+                        json={"sagId": int(sag_id), "personId": int(person_id),
+                              "institutionType": type_, "institutionId": inst_id,
+                              "gruppe": self._dm_gruppe(self._elm_soeskende(objekt))},
+                        forventede_status=reg.forventede_status, gensend_usikre=False,
+                        kontekst=kontekst)
+            log.info("ELM: sag %s registreret som digital mappe (%s %s)", sag_id, type_, inst_id)
+        except (VaertsnavnFejl, CertifikatFejl):
+            raise
+        except (PermanentFejl, ForbigaaendeFejl, ValideringsFejl) as fejl:
+            log.warning("ELM: sag %s er lukket, men ikke registreret som digital mappe: %s",
+                        sag_id, maskér(str(fejl)))
+            self._afvis(noegle, "dm_ikke_registreret", "advarsel",
+                        f"Mappen er oprettet og lukket (sag {sag_id}), men ikke registreret som "
+                        f"digital mappe: {maskér(str(fejl))}", felt="digital_mappe", vaerdi=None)
 
     def _elm_payload(self, objekt: Sag) -> dict[str, Any]:
         """Find mappen (kun læsning). Payloaden viser hvilken mappe der blev
@@ -355,10 +456,19 @@ class SagLoader(Loader[Sag]):
                 f"Den lukkede mappe skal oprettes, men institution {objekt.elm_nummer} mangler "
                 f"skabelon eller behandler ({SKABELON_LISTE}/{BEHANDLER_LISTE})",
                 regel="dm_kan_ikke_oprettes", felt="institution", vaerdi=objekt.elm_nummer)
+        # Kan mappen ikke registreres som DM bagefter, oprettes den slet ikke.
+        type_, inst_id = self._dm_institution(objekt)
+        if getattr(self.k, "core_klient", None) is None:
+            raise ValideringsFejl(
+                "SBSYS_CORE_BASE_URL er ikke sat - mappen kunne ikke registreres som digital "
+                "mappe, så den oprettes ikke", regel="dm_kan_ikke_registreres", felt="institution")
         e_ = self.k.endpoints
         part = self._part_reference(objekt)
         # Uden titlen: den har barnets navn i sig og bygges først i send().
-        return {DM_OPRET: {"institution": objekt.elm_institution},
+        # Registreringen (type, id, gruppe) sker når mappen lukkes; den står her
+        # så --vis-payload viser den.
+        return {DM_OPRET: {"institution": objekt.elm_institution, "institution_type": type_,
+                           "institution_id": inst_id, "gruppe": self._dm_gruppe(soeskende)},
                 **e_.byg_payload("sag", {"skabelon": objekt.elm_skabelon,
                                          "ansvarlig": objekt.elm_behandler}),
                 e_.felt("sag", "primaer_part"): part, e_.felt("sag", "parter"): [part]}
@@ -370,7 +480,8 @@ class SagLoader(Loader[Sag]):
             return []
         return self.k.db.hent_alle(
             """
-            SELECT s.kilde_noegle, s.status_go, m.sbsys_id, m.sbsys_nummer
+            SELECT s.kilde_noegle, s.status_go, m.sbsys_id, m.sbsys_nummer,
+                   JSON_VALUE(s.raa_json, '$.Hovedgruppe') AS hovedgruppe
             FROM   stg.sag s
             LEFT   JOIN konv.id_map m
                    ON  m.kilde_system = 'GO' AND m.objekt_type = 'sag'
@@ -483,6 +594,7 @@ class SagLoader(Loader[Sag]):
         self._saet_status(objekt, str(post.sbsys_id), self.k.endpoints.byg_payload(
             "sagsstatus", {"status": objekt.status, "kommentar": STATUSKOMMENTAR}))
         log.info("ELM: alle dokumenter i mappen er inde - status sat på sag %s", post.sbsys_id)
+        self._registrer_digital_mappe(objekt, str(post.sbsys_id))
         return True
 
     def payload(self, objekt: Sag) -> dict[str, Any]:
@@ -1252,6 +1364,21 @@ SUPPLERENDE = "supplerende_sagsbehandlere"
 
 # ELM: den fundne digitale mappe. Kun i payloaden (og hashen) — der sendes intet.
 DIGITAL_MAPPE = "_digital_mappe"
+# Barnets mappe (samme nummer, barn og institution): første undermappe, antal
+# åbne undermapper og antal dokumenter i alle undermapper.
+_TOM_LUKKET_MAPPE = """
+SELECT foerste = MIN(s.kilde_noegle),
+       aabne   = SUM(CASE WHEN ISNULL(s.status_go, N'') <> N'Lukket' THEN 1 ELSE 0 END),
+       dokumenter = (SELECT COUNT(*) FROM stg.dokument d WHERE d.sag_noegle IN (
+                         SELECT s2.kilde_noegle FROM stg.sag s2
+                         WHERE  s2.kilde_noegle LIKE CAST(? AS VARCHAR(200)) + '%'
+                           AND  s2.primaer_part_noegle = CAST(? AS VARCHAR(200))
+                           AND  JSON_VALUE(s2.raa_json, '$.Institution') = ?))
+FROM   stg.sag s
+WHERE  s.kilde_noegle LIKE CAST(? AS VARCHAR(200)) + '%'
+  AND  s.primaer_part_noegle = CAST(? AS VARCHAR(200))
+  AND  JSON_VALUE(s.raa_json, '$.Institution') = ?
+"""
 # ELM: mappen findes ikke og skal oprettes (kun lukkede i GO).
 DM_OPRET = "_opret_digital_mappe"
 
