@@ -18,7 +18,7 @@ from konvertering.loaders.dokument import DokumentLoader
 from konvertering.models import Dokument
 from konvertering.sbsys.client import SbsysKlient
 from konvertering.sbsys.endpoints import Endpoints
-from konvertering.sbsys.errors import ForbigaaendeFejl, PermanentFejl, ValideringsFejl
+from konvertering.sbsys.errors import ForbigaaendeFejl, PermanentFejl
 
 FIL = b"indhold"
 STR = len(FIL)
@@ -169,19 +169,7 @@ def test_429_er_afvist_paa_forhaand_og_kan_sendes_igen():
     assert _send(_loader(svar)[0])[0] == "500"
 
 
-def test_kladde_sendes_aldrig_igen_efter_en_uvis_fejl():
-    s = Sbsys(500, 201)
-    with pytest.raises(ForbigaaendeFejl):
-        _send(_loader(s)[0], er_kladde=True)
-    assert s.uploads == 1
-    with pytest.raises(ValideringsFejl) as e:
-        _send(_loader(s, forsoeg=2, tidligere_fejl=1)[0], er_kladde=True)
-    assert e.value.regel == "kladde_usikker" and s.uploads == 1
-
-
-def test_kladde_afvist_af_en_anden_grund_proeves_igen():
-    s = Sbsys(201)
-    assert _send(_loader(s, forsoeg=2)[0], er_kladde=True)[0] == "500"
+# Kladder: se tests/test_kladde_genfinding.py (21-12-2026).
 
 
 def test_kendte_tager_kun_journaliserede_med():

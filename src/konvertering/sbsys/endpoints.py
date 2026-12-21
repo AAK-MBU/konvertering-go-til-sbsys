@@ -102,6 +102,9 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
     # [k] staar indtil et rigtigt kald har bevist dem.
     "opret_kladde":     Operation("POST", "/api/kladde", (200, 201)),                  # [v] sti, [k] krop
     "soeg_kladde":      Operation("POST", "/api/kladde/search", (200,)),               # [v]
+    # Sagens kladder (KladdeMetadataDtoV9: ID, KladdeID, Navn, Filnavn,
+    # DeletedDate). Bruges efter en uvis fejl: findes kladden allerede?
+    "hent_kladder":     Operation("GET",  "/api/sag/{sag_id}/kladder", (200,)),        # [s]
     "hent_dokumenter":  Operation("GET",  "/api/sag/{sag_id}/dokumenter", (200,)),     # [k]
     "opret_notat":      Operation("POST", "/api/journalarknote/create", (200, 201)),   # [k]
     # Boern og Unge-API'et — ANDEN vaert, se SBSYS_BU_BASE_URL. Stierne er

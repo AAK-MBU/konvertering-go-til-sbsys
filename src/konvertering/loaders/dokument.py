@@ -24,6 +24,7 @@ from datetime import datetime
 from typing import Any
 
 from ..files import FILSTATUS_OK
+from ..filtype import endelse_fra_indhold, har_endelse
 from ..hashing import kort_noegle, maskér
 from ..models import Dokument, Objekttype, Retning
 from ..sbsys.errors import (
@@ -240,20 +241,77 @@ class DokumentLoader(Loader[Dokument]):
         post = self.k.idmap.hent(Objekttype.DOKUMENT, objekt.kilde_noegle)
         return post is not None and post.forsoeg > 1
 
-    def _stop_usikker_kladde(self, objekt: Dokument) -> None:
-        """Endte et tidligere forsøg uvist, må kladden ikke bare sendes igen."""
-        raekke = self.k.db.hent_en(
-            """
-            SELECT COUNT(*) AS antal FROM konv.api_kald
-            WHERE  operation = 'opret_kladde'
-              AND  kilde_noegle = CAST(? AS VARCHAR(200))
-              AND  (http_status >= 500 OR http_status = 408 OR http_status IS NULL)
-            """, objekt.kilde_noegle)
-        if raekke and raekke["antal"]:
+    def _find_gemt_kladde(self, objekt: Dokument, sag_id: str,
+                          delforloeb: int | None) -> tuple[str, str | None] | None:
+        """Er kladden gemt på sagen af et forsøg, der svarede med en fejl?
+
+        Før 21-12-2026 stoppede en kladde altid efter en uvis fejl
+        (kladde_usikker), fordi vi ikke slog kladder op. 10 kladder i
+        Børneterapien-bølgen 20-12-2026 stod derfor fast efter en HTTP 500.
+        Nu slås sagens kladder op, ligesom dokumenterne (_find_gemt):
+
+          én med samme navn, som ikke er en af vores egne -> genbruges
+          ingen                                           -> sendes igen
+          flere                                           -> stop, tjekkes manuelt
+
+        En kladde har ingen filstørrelse i opslaget, så navnet afgør. Den
+        oprettes på sagen først og knyttes til delforløbet bagefter; gik
+        oprettelsen galt, er den aldrig blevet knyttet, så det gøres her.
+        """
+        op = self.k.endpoints.operation("hent_kladder", sag_id=sag_id)
+        svar = self.k.klient.kald(op.metode, op.sti, operation="hent_kladder",
+                                  forventede_status=op.forventede_status,
+                                  kontekst={"objekt_type": "dokument",
+                                            "kilde_noegle": objekt.kilde_noegle})
+        if not isinstance(svar.krop, list):
+            raise PermanentFejl("Sagens kladder kunne ikke læses - uvist om kladden "
+                                "er gemt, så den sendes ikke igen",
+                                korrelations_id=svar.korrelations_id)
+        titel = _ens(objekt.titel)
+        samme_navn = [r for r in svar.krop if isinstance(r, dict) and r.get("ID")
+                      and not r.get("DeletedDate")
+                      and titel in (_ens(r.get("Navn")), _ens(r.get("RegistreringNavn")))]
+        kendte = self.k.idmap.kendte_sbsys_id(
+            Objekttype.DOKUMENT, [str(r["ID"]) for r in samme_navn], "kladde")
+        ukendte = sorted((r for r in samme_navn if str(r["ID"]) not in kendte),
+                         key=lambda r: int(r["ID"]))
+        if not ukendte:
+            return None
+        if len(ukendte) > 1:
             raise ValideringsFejl(
-                "Et tidligere forsøg endte med en fejl, og kladden kan være oprettet "
-                "alligevel. Se efter på sagen i SBSYS: findes den, så brug konv genskab",
-                regel="kladde_usikker", felt="kladde")
+                f"Et tidligere forsøg endte med en fejl, og sagen har {len(ukendte)} kladder "
+                f"med samme navn, som konverteringen ikke kender. Se efter på sagen i "
+                f"SBSYS og brug konv genskab med den rigtige",
+                regel="kladde_usikker", felt="kladde",
+                vaerdi=", ".join(str(r["ID"]) for r in ukendte))
+        valgt = ukendte[0]
+        log.info("Kladde %s var gemt trods fejlen (id=%s) - genbruges, sendes ikke igen",
+                 kort_noegle(objekt.kilde_noegle), valgt["ID"])
+        if delforloeb is not None:
+            self._tilknyt_kladde(objekt, delforloeb, valgt["ID"])
+        return str(valgt["ID"]), _beskriv("kladde", "KladdeID", valgt.get("KladdeID"))
+
+    def _med_filendelse(self, objekt: Dokument, metadata: dict[str, Any],
+                        upload_navn: str, indhold: bytes) -> str:
+        """En kladde uden filendelse får den fra filens indhold (21-12-2026).
+
+        Retter metadata (Filnavn, Filendelse) og returnerer navnet filen
+        uploades med. Har navnet en endelse, ændres intet."""
+        felt_navn = self.k.endpoints.felt("kladde", "filnavn")
+        felt_endelse = self.k.endpoints.felt("kladde", "filendelse")
+        navn = str(metadata.get(felt_navn) or upload_navn)
+        if har_endelse(navn):
+            return upload_navn
+        endelse = endelse_fra_indhold(indhold)
+        if endelse is None:
+            raise ValideringsFejl(
+                "Kladdens filnavn har ingen filendelse, og filtypen kunne ikke "
+                "genkendes ud fra indholdet", regel="filendelse_ukendt", felt="fil")
+        log.info("Kladde %s havde ingen filendelse - .%s ud fra indholdet",
+                 kort_noegle(objekt.kilde_noegle), endelse)
+        metadata[felt_navn] = f"{navn}.{endelse}"
+        metadata[felt_endelse] = endelse
+        return upload_navn if har_endelse(upload_navn) else f"{upload_navn}.{endelse}"
 
     def _find_gemt(self, objekt: Dokument, sag_id: str, stoerrelse: int,
                    delforloeb: int | None) -> tuple[str, str | None] | None:
@@ -327,17 +385,23 @@ class DokumentLoader(Loader[Dokument]):
             op = self.k.endpoints.operation(navn, delforloeb_id=delforloeb)
         else:
             navn, op = "journaliser", self.k.endpoints.operation("journaliser")
-        # Har vi prøvet før, kan dokumentet stå der allerede.
-        if self._proevet_foer(objekt):
+        upload_navn = objekt.fil_navn or resultat.sti.name
+        if objekt.er_kladde:
+            upload_navn = self._med_filendelse(objekt, metadata, upload_navn, indhold)
+
+        def find_gemt() -> tuple[str, str | None] | None:
             if objekt.er_kladde:
-                self._stop_usikker_kladde(objekt)
-            elif fundet := self._find_gemt(objekt, sbsys_sag_id, len(indhold), delforloeb):
-                return fundet
+                return self._find_gemt_kladde(objekt, sbsys_sag_id, delforloeb)
+            return self._find_gemt(objekt, sbsys_sag_id, len(indhold), delforloeb)
+
+        # Har vi prøvet før, kan dokumentet stå der allerede.
+        if self._proevet_foer(objekt) and (fundet := find_gemt()):
+            return fundet
 
         def opret() -> Any:
             return self.k.klient.kald(
                 op.metode, op.sti, operation=navn,
-                filer={"file": (objekt.fil_navn or resultat.sti.name, indhold,
+                filer={"file": (upload_navn, indhold,
                                 objekt.mime or resultat.mime or "application/octet-stream")},
                 data={"json": json.dumps(metadata, ensure_ascii=False)},
                 forventede_status=op.forventede_status,
@@ -354,11 +418,11 @@ class DokumentLoader(Loader[Dokument]):
                 # SBSYS kan have gemt dokumentet, selv om svaret var en fejl.
                 # Slå op, FØR der sendes igen. Uden et svar (timeout) kan SBSYS
                 # stadig arbejde på det: så afgøres det først ved næste kørsel.
-                # Kladder kan ikke slås op, så de stopper med det samme.
-                if objekt.er_kladde or fejl.http_status is None:
+                # Kladder slås op på samme måde siden 21-12-2026.
+                if fejl.http_status is None:
                     raise
                 _vent(forsoeg)
-                if fundet := self._find_gemt(objekt, sbsys_sag_id, len(indhold), delforloeb):
+                if fundet := find_gemt():
                     return fundet
                 if forsoeg >= self.k.settings.sbsys.maks_forsoeg:
                     raise
