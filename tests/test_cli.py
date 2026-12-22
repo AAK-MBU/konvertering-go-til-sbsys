@@ -552,6 +552,27 @@ def test_udvalg_kan_tage_hele_bor_emn_eller_elm_uden_boerneterapien():
     assert "N'PPR'" not in tjek.split("NOT IN")[1].split(")")[0]
 
 
+def test_udvalg_elm_kun_aabne_tager_hele_mappen():
+    """22-12-2026: UDVALG_ELM=aabne tager barnemapper med mindst én åben
+    undermappe - og ALLE deres undermapper, så koden ser hele mappen og aldrig
+    tror, at en mappe med åbne undermapper skal oprettes."""
+    from pathlib import Path
+    sql = Path("sql/997_udvalg_kilde.sql").read_text(encoding="utf-8")
+    start = sql.index("INTO   #elm_aabne")
+    aabne = sql[start:sql.index("INSERT INTO udvalg.Ider", start)]
+    assert "<> N'Lukket'" in aabne and "$(UDVALG_ELM|)')) = N'aabne'" in aabne
+    blok = sql[sql.index("c.Organisering IN (N'BOR', N'EMN', N'ELM')"):sql.index("/* Sagerne og")]
+    # Mappen = sagsnummer uden sidste del + CPR + institution, som _elm_soeskende.
+    for led in ("a.praefiks = LEFT(c.GOSagsID", "a.cpr = LTRIM(RTRIM(c.CPR))",
+                "a.nr  = LTRIM(RTRIM(c.Institution))"):
+        assert led in blok
+    # Ingen statusfilter på selve undermappen: de lukkede i mappen skal med.
+    assert "c.Sagsstatus" not in blok
+    tjek = sql[sql.index("/* Hvert sagsnummer skal give"):]
+    assert "N'$(UDVALG_ELM|)')) NOT IN (N'', N'aabne')" in tjek
+    assert "N'aabne' AND LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) <> N'ELM'" in tjek
+
+
 def test_udvalg_variabel_laeses_fra_env_men_ikke_hemmeligheder(monkeypatch):
     monkeypatch.setenv("UDVALG_SAGSPROFILER", "ABA")
     monkeypatch.setenv("SBSYS_PASSWORD", "hemmelig")
