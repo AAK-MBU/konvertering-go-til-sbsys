@@ -81,7 +81,10 @@ INSERT INTO stg.sag (
 SELECT
     c.[GOSagsID],                     -- sagsnummeret, stabilt. IKKE c.ID
     c.[GOSagsID],                     -- GO har intet separat sagsnummer
-    LEFT(NULLIF(LTRIM(RTRIM(c.[Sagsnavn])), N''), 500),
+    /* Tomt sagsnavn (set paa ELM-undermapper 22-12-2026): 'Uden titel', som
+       koden ellers bruger. En ELM-undermappe uden navn har intet delforloeb
+       og afvises dermed (delforloeb_ukendt) - der gaettes ikke. */
+    COALESCE(LEFT(NULLIF(LTRIM(RTRIM(c.[Sagsnavn])), N''), 500), N'Uden titel'),
     c.[KLE],
     c.[Facet],
     c.[Sagsprofil],                   -- -> sagsskabelon via kodelisten
