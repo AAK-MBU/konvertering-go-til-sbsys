@@ -1,5 +1,5 @@
 liste;go_vaerdi;go_tekst;sbsys_vaerdi;sbsys_tekst;handling;kommentar;godkendt_af;godkendt_dato
-elm_institution_id;280458;Klubben Tranbjerg;24;Klub;map;Sammenlagt med 281250 (98,5% af børnene) 21-12-2026;;
+elm_institution_id;280458;Tranbjergskolen;2073;Uddannelse;map;SBSYS' egne mapper med titlen '- Tranbjergskolen' er alle registreret her (22-12-2026);;
 elm_institution_id;281223;Klub 3;1;Klub;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;281224;Klubben Engdal;2;Klub;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;281225;Klubben Hjortshøj;3;Klub;map;SBSYS ExternalKey (LIS) 21-12-2026;;
@@ -53,12 +53,12 @@ elm_institution_id;281394;Holme Søndergård - klub og STU;50;Klub;map;SBSYS Ext
 elm_institution_id;281518;Sabro Ungemiljø;51;Klub;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;281519;Ungemiljø Stauern;52;Klub;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;281943;Ungehuset Viby-Rosenvang;53;Klub;map;SBSYS ExternalKey (LIS) 21-12-2026;;
-elm_institution_id;282222;Klub Ravnbakke;54;Klub;map;Sammenlagt med 282254 (98,6% af børnene) 21-12-2026;;
+elm_institution_id;282222;Ravnbakkeskolen;3516;Uddannelse;map;SBSYS' egne mapper med titlen '- Ravnbakkeskolen' er alle registreret her (22-12-2026);;
 elm_institution_id;282254;Klub Ravnbakke;54;Klub;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;751002;Bakkegårdsskolen;7142;Uddannelse;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;751003;Ellevangskolen;7143;Uddannelse;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;751004;Beder Skole;7144;Uddannelse;map;SBSYS ExternalKey (LIS) 21-12-2026;;
-elm_institution_id;751006;Elev Skole;7146;Uddannelse;map;SBSYS ExternalKey (LIS) 21-12-2026;;
+elm_institution_id;751006;Ravnbakkeskolen;3516;Uddannelse;map;SBSYS' egne mapper med titlen '- Ravnbakkeskolen' er alle registreret her (22-12-2026). LIS-nøglen 751006 peger på Elev Skole (7146), der har 0 mapper;;
 elm_institution_id;751007;Elsted Skole;7147;Uddannelse;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;751008;Engdalskolen;7148;Uddannelse;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;751013;Gammelgaardsskolen;7153;Uddannelse;map;SBSYS ExternalKey (LIS) 21-12-2026;;
@@ -518,3 +518,4 @@ elm_institution_id;G26596;Børnehuset Bindesbøll;426;DagtilbudAfdeling;map;SBSY
 elm_institution_id;G27147;Dagplejen i Beder og Malling [42174];427;DagtilbudAfdeling;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;G29214;Dagplejen i Ellekær og Skjoldhøj [42584];429;DagtilbudAfdeling;map;SBSYS ExternalKey (LIS) 21-12-2026;;
 elm_institution_id;G31921;Dagplejen Lisbjerg-Trige-Spørring [42988];430;DagtilbudAfdeling;map;SBSYS ExternalKey (LIS) 21-12-2026;;
+elm_institution_id;281401;Kløverskolen;2775;Uddannelse;map;SBSYS' egne mapper med titlen '- Kløverskolen' er alle registreret her (22-12-2026);;
