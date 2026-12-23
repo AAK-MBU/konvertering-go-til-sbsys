@@ -44,9 +44,13 @@ class Verden:
         self.adgang = {"Id": 77, "Navn": "sæt", "Sikkerhedsgrupper": [{"Id": 2200}],
                        "Brugere": [{"Id": 5}]}
         self.adgang_put: list[dict] = []
+        self.kladder, self.status_fejl = 0, None
 
     # database
     def hent_en(self, sql, *p):
+        if "er_kladde = 1" in sql:
+            assert p == ("ELM-2024-000001-", CPR, "751090")
+            return {"kladder": self.kladder}
         if "foerste" in sql:
             assert p[:3] == p[3:] == ("ELM-2024-000001-", CPR, "751090")
             return {"foerste": min(self.raekker),
@@ -94,6 +98,8 @@ class Verden:
                 raise self.reg_fejl
             self.registrerede.append(kw["json"])
             krop = {"id": 1, **kw["json"]}
+        elif sti == "/api/sag/900/status" and self.status_fejl:
+            raise self.status_fejl
         elif sti == "/api/institutionsikkerhedsgruppe/search":
             krop = self.regler
         elif metode == "GET" and sti == "/api/sag/900/securityset":
@@ -370,6 +376,54 @@ def test_ingen_lukkede_grupper_giver_advarsel_og_intet_put():
     v.koer(loader)
     assert loader.luk_digital_mappe(NR) is True
     assert afvist == ["dm_adgang_ikke_sat"] and not v.adgang_put
+
+
+# -- Kladder og mapper der ikke kan lukkes (23-12-2026) ----------------------
+
+def test_mappe_med_kladder_oprettes_ikke():
+    """SBSYS lukker ikke en sag med kladder (119119). Så oprettes mappen slet
+    ikke - workitemet bliver pending med en grund man kan læse."""
+    v = Verden()
+    v.kladder = 1
+    loader = v.loader()
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(loader.byg(v.raekke()))
+    assert e.value.regel == "dm_har_kladder"
+    assert not v.oprettelser()
+
+
+def test_ukendt_institution_vinder_over_kladder():
+    v = Verden()
+    v.kladder = 1
+    loader = v.loader(inst_id=None)
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(loader.byg(v.raekke()))
+    assert e.value.regel == "elm_institution_ukendt"
+
+
+def test_mappe_der_ikke_kan_lukkes_registreres_ikke():
+    """Fejler lukningen, stopper det: ingen registrering og ingen lukket
+    adgangsliste på en åben mappe, og kørslen får besked (pending)."""
+    from konvertering.loaders.sag import MappeIkkeLukket
+    from konvertering.sbsys.errors import PermanentFejl
+    v = Verden()
+    v.status_fejl = PermanentFejl("opdater_sagsstatus: HTTP 400 - Uhåndterede kladder")
+    afvist = []
+    loader = v.loader()
+    loader._afvis = lambda n, regel, *a, **kw: afvist.append(regel)
+    v.koer(loader)
+    with pytest.raises(MappeIkkeLukket):
+        loader.luk_digital_mappe(NR)
+    assert afvist == ["status_ikke_sat"]
+    assert not v.registrerede and not v.adgang_put
+
+
+def test_ikke_lukket_mappe_er_ikke_faerdig():
+    from konvertering.sagskoersel import SagsResultat
+    res = SagsResultat(sag_noegle=NR, dry_run=False, sag_status="loaded")
+    assert res.faerdig
+    res.ikke_lukket = "Mappen (sag 900) kunne ikke lukkes i SBSYS"
+    assert not res.faerdig and "kunne ikke lukkes" in res.grund()
 
 
 def test_payload_viser_registreringen():

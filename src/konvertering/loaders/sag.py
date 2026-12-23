@@ -60,6 +60,11 @@ def afdeling_noegle(raekke: dict[str, Any]) -> str:
 
 log = logging.getLogger(__name__)
 
+
+class MappeIkkeLukket(Exception):
+    """En digital mappe vi har oprettet, kunne ikke lukkes (23-12-2026).
+    Sagskørslen gør workitemet pending i stedet for færdigt."""
+
 # PartDto's CPR-felt (CreateSagFromSkabelonDto.PrimaryPart / Parts). Ikke det
 # samme navn som i personsøgningen (CprNummer) — SBSYS staver det forskelligt.
 # Pladsholder i payloaden for en person der ikke findes i SBSYS endnu. Ingen
@@ -535,6 +540,16 @@ class SagLoader(Loader[Sag]):
                 f"mappe oprettes ikke (besluttet 23-12-2026)",
                 regel="elm_institution_uden_mapper", felt="institution",
                 vaerdi=objekt.elm_nummer)
+        # SBSYS vil ikke lukke en sag med kladder ("Der er Uhåndterede
+        # kladder!", sag 119119 23-12-2026). Mappen oprettes derfor slet ikke,
+        # før det er besluttet hvad der skal ske med kladderne - intet halvt
+        # i SBSYS. Besluttet 23-12-2026.
+        if self._mappen_har_kladder(objekt):
+            raise ValideringsFejl(
+                "Barnets mappe har kladder, og SBSYS kan ikke lukke en sag med kladder - "
+                "mappen oprettes ikke, før det er besluttet hvad der skal ske med "
+                "kladderne (23-12-2026)",
+                regel="dm_har_kladder", felt="kladde", vaerdi=objekt.elm_nummer)
         if getattr(self.k, "core_klient", None) is None:
             raise ValideringsFejl(
                 "SBSYS_CORE_BASE_URL er ikke sat - mappen kunne ikke registreres som digital "
@@ -668,11 +683,31 @@ class SagLoader(Loader[Sag]):
             """, mappe_praefiks(sag_noegle), objekt.primaer_part_noegle, objekt.elm_nummer)
         if (mangler or {}).get("antal") != 0 or not objekt.status:
             return False
-        self._saet_status(objekt, str(post.sbsys_id), self.k.endpoints.byg_payload(
-            "sagsstatus", {"status": objekt.status, "kommentar": STATUSKOMMENTAR}))
+        if not self._saet_status(objekt, str(post.sbsys_id), self.k.endpoints.byg_payload(
+                "sagsstatus", {"status": objekt.status, "kommentar": STATUSKOMMENTAR})):
+            # Ikke lukket: ingen registrering og ingen lukket adgangsliste på en
+            # åben mappe. Workitemet bliver pending; næste kørsel prøver igen.
+            raise MappeIkkeLukket(
+                f"Mappen (sag {post.sbsys_id}) kunne ikke lukkes i SBSYS - se konv.afvist "
+                f"(status_ikke_sat)")
         log.info("ELM: alle dokumenter i mappen er inde - status sat på sag %s", post.sbsys_id)
         self._registrer_digital_mappe(objekt, str(post.sbsys_id))
         return True
+
+    def _mappen_har_kladder(self, objekt: Sag) -> bool:
+        """Har nogen af barnets undermapper på institutionen en kladde?"""
+        r = self.k.db.hent_en(
+            """
+            SELECT COUNT(*) AS kladder
+            FROM   stg.sag s
+            JOIN   stg.dokument d ON d.sag_noegle = s.kilde_noegle
+            WHERE  s.kilde_noegle LIKE CAST(? AS VARCHAR(200)) + '%'
+              AND  s.primaer_part_noegle = CAST(? AS VARCHAR(200))
+              AND  JSON_VALUE(s.raa_json, '$.Institution') = ?
+              AND  d.er_kladde = 1
+            """, mappe_praefiks(objekt.kilde_noegle), objekt.primaer_part_noegle,
+            objekt.elm_nummer)
+        return bool((r or {}).get("kladder"))
 
     def payload(self, objekt: Sag) -> dict[str, Any]:
         """Kroppen til POST /api/sag/template — plus det der saettes bagefter.
@@ -1013,7 +1048,7 @@ class SagLoader(Loader[Sag]):
                         f"sagsbehandlere blev ikke sat på adgangslisten: {maskér(str(fejl))}",
                         felt="supplerende", vaerdi=None)
 
-    def _saet_status(self, objekt: Sag, sbsys_id: str, krop: dict[str, Any]) -> None:
+    def _saet_status(self, objekt: Sag, sbsys_id: str, krop: dict[str, Any]) -> bool:
         """PUT /api/sag/{id}/status. Fejler den, afvises sagen IKKE.
 
         Sagen findes paa dette tidspunkt i SBSYS. Rejste vi fejlen videre,
@@ -1032,6 +1067,7 @@ class SagLoader(Loader[Sag]):
                 forventede_status=op.forventede_status,
                 kontekst={"objekt_type": "sag", "kilde_noegle": objekt.kilde_noegle},
             )
+            return True
         except (VaertsnavnFejl, CertifikatFejl):
             raise
         except (PermanentFejl, ForbigaaendeFejl) as e:
@@ -1043,6 +1079,7 @@ class SagLoader(Loader[Sag]):
                 f"sat: {maskér(str(e))}",
                 felt="status", vaerdi=str(objekt.status),
             )
+            return False
 
     def _part_reference(self, objekt: Sag) -> dict[str, Any]:
         """Slå sagens primære part op i SBSYS og byg referencen.

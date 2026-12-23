@@ -97,6 +97,8 @@ class SagsResultat:
     sag_status: str | None = None
     udeladt: bool = False          # sagen er bevidst ikke med (ignorer)
     ikke_fundet: bool = False      # ingen række i stg.sag
+    # ELM: mappen vi oprettede, kunne ikke lukkes (23-12-2026) - ikke færdig.
+    ikke_lukket: str | None = None
     skjulte_dokumenter: int = 0
     sbsys_id: str | None = None    # sagens id i SBSYS, når den er indlæst
     sbsys_nummer: str | None = None  # sagsnummeret i SBSYS (fx 17.03.20-G01-1-26)
@@ -137,7 +139,7 @@ class SagsResultat:
             return True
         if self.sag_status != "loaded":
             return False
-        if self.skjulte_dokumenter or self.afvigelser:
+        if self.skjulte_dokumenter or self.afvigelser or self.ikke_lukket:
             return False
         return all(r.afvist == 0 and r.fejlet == 0 for r in self.trin.values())
 
@@ -164,6 +166,8 @@ class SagsResultat:
         if self.skjulte_dokumenter:
             dele.append(f"{self.skjulte_dokumenter} dokument(er) uden brugbar fil")
         dele.extend(self.afvigelser)
+        if self.ikke_lukket:
+            dele.append(self.ikke_lukket)
         return "; ".join(dele)
 
     def allerede_tekst(self) -> str:
@@ -243,7 +247,12 @@ class SagsKoersel:
         # ELM: en mappe vi selv har oprettet, lukkes når alt er inde.
         luk = getattr(self.loadere["sag"], "luk_digital_mappe", None)
         if luk is not None and res.faerdig:
-            luk(sag_noegle)
+            from .loaders.sag import MappeIkkeLukket
+            try:
+                luk(sag_noegle)
+            except MappeIkkeLukket as e:
+                res.ikke_lukket = str(e)
+                log.warning("Sag: %s", e)
 
         if res.afvigelser:
             log.warning("Sag: antallet passer ikke - %s", "; ".join(res.afvigelser))
