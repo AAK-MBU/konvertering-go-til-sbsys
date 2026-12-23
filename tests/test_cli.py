@@ -560,17 +560,33 @@ def test_udvalg_elm_kun_aabne_tager_hele_mappen():
     sql = Path("sql/997_udvalg_kilde.sql").read_text(encoding="utf-8")
     start = sql.index("INTO   #elm_aabne")
     aabne = sql[start:sql.index("INSERT INTO udvalg.Ider", start)]
-    assert "<> N'Lukket'" in aabne and "$(UDVALG_ELM|)')) = N'aabne'" in aabne
+    assert "<> N'Lukket'" in aabne
+    assert "$(UDVALG_ELM|)')) IN (N'aabne', N'lukkede')" in aabne
     blok = sql[sql.index("c.Organisering IN (N'BOR', N'EMN', N'ELM')"):sql.index("/* Sagerne og")]
+    gren = blok[blok.index("= N'aabne'"):blok.index("= N'lukkede'")]
     # Mappen = sagsnummer uden sidste del + CPR + institution, som _elm_soeskende.
+    for led in ("EXISTS (SELECT 1 FROM #elm_aabne", "a.praefiks = LEFT(c.GOSagsID",
+                "a.cpr = LTRIM(RTRIM(c.CPR))", "a.nr  = LTRIM(RTRIM(c.Institution))"):
+        assert led in gren
+    # Ingen statusfilter på selve undermappen: de lukkede i mappen skal med.
+    assert "c.Sagsstatus" not in gren
+    tjek = sql[sql.index("/* Hvert sagsnummer skal give"):]
+    assert "N'$(UDVALG_ELM|)')) NOT IN (N'', N'aabne', N'lukkede')" in tjek
+    assert "N'$(UDVALG_ELM|)')) <> N'' AND LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) <> N'ELM'" in tjek
+
+
+def test_udvalg_elm_lukkede_tager_kun_helt_lukkede_mapper():
+    """23-12-2026: UDVALG_ELM=lukkede - kun barnemapper uden en eneste åben
+    undermappe (dem konverteringen opretter)."""
+    from pathlib import Path
+    sql = Path("sql/997_udvalg_kilde.sql").read_text(encoding="utf-8")
+    blok = sql[sql.index("c.Organisering IN (N'BOR', N'EMN', N'ELM')"):sql.index("/* Sagerne og")]
+    gren = blok[blok.index("= N'lukkede'"):]
+    assert "ISNULL(c.Sagsstatus, N'') = N'Lukket'" in gren
+    assert "NOT EXISTS (SELECT 1 FROM #elm_aabne" in gren
     for led in ("a.praefiks = LEFT(c.GOSagsID", "a.cpr = LTRIM(RTRIM(c.CPR))",
                 "a.nr  = LTRIM(RTRIM(c.Institution))"):
-        assert led in blok
-    # Ingen statusfilter på selve undermappen: de lukkede i mappen skal med.
-    assert "c.Sagsstatus" not in blok
-    tjek = sql[sql.index("/* Hvert sagsnummer skal give"):]
-    assert "N'$(UDVALG_ELM|)')) NOT IN (N'', N'aabne')" in tjek
-    assert "N'aabne' AND LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) <> N'ELM'" in tjek
+        assert led in gren
 
 
 def test_udvalg_variabel_laeses_fra_env_men_ikke_hemmeligheder(monkeypatch):

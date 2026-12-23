@@ -175,11 +175,33 @@ def test_aaben_uden_mappe_oprettes_ikke():
 
 @pytest.mark.parametrize("liste", ["elm_skabelon", "elm_behandler"])
 def test_uden_skabelon_eller_behandler_afvises(liste):
+    """23-12-2026: institutionen findes i SBSYS, men har ingen mapper at tage
+    skabelon/systembruger fra (12 dagplejere) - springes over med en grund
+    man kan læse i ATH."""
     v = Verden()
     loader = v.loader(**{liste: None})
     with pytest.raises(ValideringsFejl) as e:
         loader.payload(loader.byg(v.raekke()))
-    assert e.value.regel == "dm_kan_ikke_oprettes"
+    assert e.value.regel == "elm_institution_uden_mapper"
+    assert "besluttet 23-12-2026" in str(e.value)
+    assert not v.oprettelser()
+
+
+def test_ukendt_institution_vinder_over_manglende_skabelon():
+    """De ~100 institutioner uden SBSYS-id har heller ingen skabelon: grunden
+    skal være at institutionen ikke findes, ikke at skabelonen mangler."""
+    v = Verden()
+    loader = v.loader(inst_id=None, elm_skabelon=None, elm_behandler=None)
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(loader.byg(v.raekke()))
+    assert e.value.regel == "elm_institution_ukendt"
+
+
+def test_elm_grundene_kan_laeses_i_ath():
+    from konvertering.oversigt import REGLER
+    for regel in ("dm_ikke_fundet", "dm_tvetydig", "elm_institution_ukendt",
+                  "elm_institution_uden_mapper", "delforloeb_mangler_i_mappen"):
+        assert regel in REGLER
 
 
 def test_tom_undermappe_springes_over():

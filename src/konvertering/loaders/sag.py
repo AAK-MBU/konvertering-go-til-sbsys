@@ -462,13 +462,19 @@ class SagLoader(Loader[Sag]):
             if e.regel != "dm_ikke_fundet" or not soeskende or not all(
                     (s.get("status_go") or "").strip() == "Lukket" for s in soeskende):
                 raise
-        if not (objekt.elm_skabelon and objekt.elm_behandler):
-            raise ValideringsFejl(
-                f"Den lukkede mappe skal oprettes, men institution {objekt.elm_nummer} mangler "
-                f"skabelon eller behandler ({SKABELON_LISTE}/{BEHANDLER_LISTE})",
-                regel="dm_kan_ikke_oprettes", felt="institution", vaerdi=objekt.elm_nummer)
         # Kan mappen ikke registreres som DM bagefter, oprettes den slet ikke.
+        # Først: findes institutionen i SBSYS? Så grunden bliver den rigtige.
         type_, inst_id = self._dm_institution(objekt)
+        if not (objekt.elm_skabelon and objekt.elm_behandler):
+            # Institutionen findes i SBSYS, men har ingen digitale mapper at tage
+            # skabelon og systembruger fra (fx 12 dagplejere). Springes over,
+            # besluttet 23-12-2026 - de oprettes i hånden.
+            raise ValideringsFejl(
+                f"Institution {objekt.elm_nummer} har ingen digitale mapper og ingen "
+                f"systembruger i SBSYS ({SKABELON_LISTE}/{BEHANDLER_LISTE}) - den lukkede "
+                f"mappe oprettes ikke (besluttet 23-12-2026)",
+                regel="elm_institution_uden_mapper", felt="institution",
+                vaerdi=objekt.elm_nummer)
         if getattr(self.k, "core_klient", None) is None:
             raise ValideringsFejl(
                 "SBSYS_CORE_BASE_URL er ikke sat - mappen kunne ikke registreres som digital "

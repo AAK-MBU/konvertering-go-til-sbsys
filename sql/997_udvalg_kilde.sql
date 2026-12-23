@@ -23,7 +23,8 @@
   Et helt omraade (16-12-2026): UDVALG_ORGANISERING=BOR, =EMN eller =ELM tager ALLE
   omraadets sager. BOR er UDEN Boerneterapien, som er sin egen boelge.
   UDVALG_ELM=aabne sammen med UDVALG_ORGANISERING=ELM: kun barnemapper med
-  mindst én åben undermappe (og alle deres undermapper). Se nedenfor.
+  mindst én åben undermappe (og alle deres undermapper). UDVALG_ELM=lukkede:
+  kun barnemapper hvor ALLE undermapper er lukkede. Se nedenfor.
 
   Med: sagerne, deres kontakter (parter), foranstaltningsdata, dokumenter
        (inkl. kladder), deres checksummer, journalnotater og workflows.
@@ -82,7 +83,9 @@ WHERE  c.Organisering IN (N'PPR', N'BOR')
    er åben i GO - med ALLE mappens undermapper, også de lukkede. Mappen findes
    allerede i SBSYS, så der oprettes intet; kun dokumenter flyttes. En mappe
    er som i koden (SagLoader._elm_soeskende): samme sagsnummer uden sidste
-   del, samme CPR og samme institution. */
+   del, samme CPR og samme institution.
+   UDVALG_ELM=lukkede (23-12-2026): det modsatte - kun barnemapper uden en
+   eneste åben undermappe. Dem opretter konverteringen (lukket + registreret). */
 SELECT DISTINCT praefiks = LEFT(o.GOSagsID, LEN(o.GOSagsID) - CHARINDEX(N'-', REVERSE(o.GOSagsID)) + 1),
                 cpr      = LTRIM(RTRIM(o.CPR)),
                 nr       = LTRIM(RTRIM(o.Institution))
@@ -91,7 +94,7 @@ FROM   GOStaging.dbo.Cases AS o
 WHERE  o.Organisering = N'ELM'
   AND  ISNULL(o.Sagsstatus, N'') <> N'Lukket'
   AND  CHARINDEX(N'-', o.GOSagsID) > 0
-  AND  LTRIM(RTRIM(N'$(UDVALG_ELM|)')) = N'aabne';
+  AND  LTRIM(RTRIM(N'$(UDVALG_ELM|)')) IN (N'aabne', N'lukkede');
 
 INSERT INTO udvalg.Ider (id)
 SELECT DISTINCT CAST(c.GOSagsID AS NVARCHAR(36)) COLLATE DATABASE_DEFAULT
@@ -100,10 +103,17 @@ WHERE  c.Organisering IN (N'BOR', N'EMN', N'ELM')
   AND  c.Organisering COLLATE DATABASE_DEFAULT = LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) COLLATE DATABASE_DEFAULT
   AND  ISNULL(c.Sagsprofil, N'') <> N'MBU Sund Børneterapien'
   AND  (LTRIM(RTRIM(N'$(UDVALG_ELM|)')) = N''
-        OR EXISTS (SELECT 1 FROM #elm_aabne AS a
-                   WHERE a.praefiks = LEFT(c.GOSagsID, LEN(c.GOSagsID) - CHARINDEX(N'-', REVERSE(c.GOSagsID)) + 1)
-                     AND a.cpr = LTRIM(RTRIM(c.CPR))
-                     AND a.nr  = LTRIM(RTRIM(c.Institution))))
+        OR (LTRIM(RTRIM(N'$(UDVALG_ELM|)')) = N'aabne'
+            AND EXISTS (SELECT 1 FROM #elm_aabne AS a
+                        WHERE a.praefiks = LEFT(c.GOSagsID, LEN(c.GOSagsID) - CHARINDEX(N'-', REVERSE(c.GOSagsID)) + 1)
+                          AND a.cpr = LTRIM(RTRIM(c.CPR))
+                          AND a.nr  = LTRIM(RTRIM(c.Institution))))
+        OR (LTRIM(RTRIM(N'$(UDVALG_ELM|)')) = N'lukkede'
+            AND ISNULL(c.Sagsstatus, N'') = N'Lukket'
+            AND NOT EXISTS (SELECT 1 FROM #elm_aabne AS a
+                            WHERE a.praefiks = LEFT(c.GOSagsID, LEN(c.GOSagsID) - CHARINDEX(N'-', REVERSE(c.GOSagsID)) + 1)
+                              AND a.cpr = LTRIM(RTRIM(c.CPR))
+                              AND a.nr  = LTRIM(RTRIM(c.Institution)))))
   AND  CAST(c.GOSagsID AS NVARCHAR(36)) COLLATE DATABASE_DEFAULT NOT IN (SELECT id FROM udvalg.Ider);
 
 /* Sagerne og det der haenger paa dem */
@@ -141,8 +151,8 @@ GO
    eller mangler. Ingen numre i .env er ogsaa en fejl. */
 IF (SELECT COUNT(*) FROM udvalg.Ider) = 0
    OR LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) NOT IN (N'', N'BOR', N'EMN', N'ELM')
-   OR LTRIM(RTRIM(N'$(UDVALG_ELM|)')) NOT IN (N'', N'aabne')
-   OR (LTRIM(RTRIM(N'$(UDVALG_ELM|)')) = N'aabne' AND LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) <> N'ELM')
+   OR LTRIM(RTRIM(N'$(UDVALG_ELM|)')) NOT IN (N'', N'aabne', N'lukkede')
+   OR (LTRIM(RTRIM(N'$(UDVALG_ELM|)')) <> N'' AND LTRIM(RTRIM(N'$(UDVALG_ORGANISERING|)')) <> N'ELM')
    OR (SELECT COUNT(*) FROM udvalg.Cases) <> (SELECT COUNT(*) FROM udvalg.Ider)
    OR EXISTS (SELECT 1 FROM udvalg.Ider i
               WHERE NOT EXISTS (SELECT 1 FROM udvalg.Cases c
@@ -150,7 +160,7 @@ IF (SELECT COUNT(*) FROM udvalg.Ider) = 0
 BEGIN
     DECLARE @n INT = (SELECT COUNT(*) FROM udvalg.Ider),
             @f INT = (SELECT COUNT(*) FROM udvalg.Cases);
-    RAISERROR('udvalg: %d sagsnumre, %d sager fundet. Tjek TEST_SAGS_IDER / TEST_ABA_SAGS_ID / UDVALG_SAGSPROFILER / UDVALG_ORGANISERING (kun BOR, EMN eller ELM) / UDVALG_ELM (tom eller aabne, kun med ELM).',
+    RAISERROR('udvalg: %d sagsnumre, %d sager fundet. Tjek TEST_SAGS_IDER / TEST_ABA_SAGS_ID / UDVALG_SAGSPROFILER / UDVALG_ORGANISERING (kun BOR, EMN eller ELM) / UDVALG_ELM (tom, aabne eller lukkede, kun med ELM).',
               16, 1, @n, @f);
     DROP TABLE udvalg.Cases;   -- saa extract heller ikke kan koere videre paa dem
     SET NOEXEC ON;

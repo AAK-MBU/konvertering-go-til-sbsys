@@ -39,6 +39,17 @@ REGLER = {
     "fil_tvetydig": "dokumentets fil kan ikke findes entydigt - ikke overført",
     "mangler_periode": "indsats uden periode - ikke overført",
     "ukendt_enhedstype": "indsats med ukendt enhedstype - ikke overført",
+    # Digitale mapper (ELM), 23-12-2026: så ATH og oversigten siger hvorfor.
+    "dm_ikke_fundet": "barnet har ingen digital mappe på institutionen i SBSYS - ikke overført",
+    "dm_tvetydig": "barnet har flere digitale mapper på institutionen i SBSYS - ikke overført",
+    "dm_uden_institution": "ELM-mappen har ingen institution i GO - ikke overført",
+    "elm_institution_ukendt": "institutionen findes ikke i SBSYS - den lukkede mappe oprettes ikke",
+    "elm_institution_uden_mapper": ("institutionen har ingen digitale mapper eller systembruger "
+                                    "i SBSYS - den lukkede mappe oprettes ikke "
+                                    "(besluttet 23-12-2026)"),
+    "elm_institution_type": "institutionens type i SBSYS passer ikke til skabelonen - ikke oprettet",
+    "delforloeb_ukendt": "undermappen fra GO har intet delforløb i SBSYS - ikke overført",
+    "delforloeb_mangler_i_mappen": "mappen i SBSYS mangler delforløbet - ikke overført",
 }
 
 # SBSYS' egne afvisninger har kun én regel ('sbsys_afviste'); teksten afgør
