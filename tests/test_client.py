@@ -119,25 +119,35 @@ def test_403_afviser_kun_objektet():
     assert "navn" not in str(fejl.value)
 
 
-def test_403_mange_i_traek_stopper_koerslen():
+def test_403_paa_mange_forskellige_adresser_stopper_koerslen():
     with _klient(lambda r: httpx.Response(403)) as k:
-        for _ in range(MAKS_403_I_TRAEK - 1):
+        for i in range(MAKS_403_I_TRAEK - 1):
             with pytest.raises(AdgangNaegtet):
-                k.kald("GET", "/api/sag/1", operation="hent_sag")
+                k.kald("GET", f"/api/sag/{i}", operation="hent_sag")
         with pytest.raises(AutentifikationsFejl):
-            k.kald("GET", "/api/sag/1", operation="hent_sag")
+            k.kald("GET", "/api/sag/999", operation="hent_sag")
+
+
+def test_403_mange_gange_paa_samme_mappe_stopper_ikke():
+    """23-12-2026: alle dokumenter i en lukket, beskyttet mappe afvises - 20
+    dokumenter til samme delforløb må ikke ligne en død servicekonto."""
+    with _klient(lambda r: httpx.Response(403)) as k:
+        for _ in range(MAKS_403_I_TRAEK * 3):
+            for sti in ("/api/dokument/journaliser/117074", "/api/sag/29118/dokumenter"):
+                with pytest.raises(AdgangNaegtet):
+                    k.kald("POST", sti, operation="journaliser_delforloeb")
 
 
 def test_403_taeller_forfra_efter_et_svar():
     svar = iter([403] * (MAKS_403_I_TRAEK - 1) + [200] + [403] * (MAKS_403_I_TRAEK - 1))
     with _klient(lambda r: httpx.Response(next(svar), json={})) as k:
-        for _ in range(MAKS_403_I_TRAEK - 1):
+        for i in range(MAKS_403_I_TRAEK - 1):
             with pytest.raises(AdgangNaegtet):
-                k.kald("GET", "/api/sag/1", operation="hent_sag")
-        k.kald("GET", "/api/sag/1", operation="hent_sag")
-        for _ in range(MAKS_403_I_TRAEK - 1):
+                k.kald("GET", f"/api/sag/{i}", operation="hent_sag")
+        k.kald("GET", "/api/sag/ok", operation="hent_sag")
+        for i in range(MAKS_403_I_TRAEK - 1):
             with pytest.raises(AdgangNaegtet):
-                k.kald("GET", "/api/sag/1", operation="hent_sag")
+                k.kald("GET", f"/api/sag/{i}", operation="hent_sag")
 
 
 def test_timeout_genforsoeges():

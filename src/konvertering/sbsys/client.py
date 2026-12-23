@@ -43,7 +43,10 @@ RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
 # er afvist på forhånd, så dem er det altid sikkert at sende igen.
 USIKKER_STATUS = RETRY_STATUS - {425, 429}
 # 403 på enkelte sager er sagens adgang, ikke kontoens (22-12-2026). Først når
-# så mange kald i træk er afvist med 403, er det kontoen, og kørslen stoppes.
+# så mange FORSKELLIGE adresser i træk er afvist med 403, uden et eneste andet
+# svar imellem, er det kontoen, og kørslen stoppes. Forskellige, fordi alle kald
+# mod én lukket/beskyttet mappe afvises: en undermappe med 20 dokumenter gav
+# 20 afvisninger i træk og stoppede workeren (23-12-2026).
 MAKS_403_I_TRAEK = 20
 
 
@@ -91,7 +94,7 @@ class SbsysKlient:
         self._praefiks = korrelations_praefiks
         self._kald_logger = kald_logger
         self._begraenser = Hastighedsbegraenser(indstillinger.kald_pr_sekund)
-        self._forbudt_i_traek = 0
+        self._forbudt_i_traek: set[str] = set()
         self._forbudt_laas = threading.Lock()
         self._token: TokenUdbyder | None = self._byg_token_udbyder(indstillinger)
         self._klient = httpx.Client(
@@ -102,15 +105,16 @@ class SbsysKlient:
             follow_redirects=False,
         )
 
-    def _afvist_403(self, operation: str, korrelations_id: str, svar: httpx.Response) -> None:
-        """403: kun dette objekt - medmindre det sker igen og igen. Ingen af
-        SBSYS' fejltekst i beskeden; den kan nævne sagen."""
+    def _afvist_403(self, operation: str, korrelations_id: str, svar: httpx.Response,
+                    sti: str) -> None:
+        """403: kun dette objekt - medmindre mange forskellige adresser
+        afvises i træk. Ingen af SBSYS' fejltekst i beskeden; den kan nævne sagen."""
         with self._forbudt_laas:
-            self._forbudt_i_traek += 1
-            i_traek = self._forbudt_i_traek
+            self._forbudt_i_traek.add(sti)
+            i_traek = len(self._forbudt_i_traek)
         if i_traek >= MAKS_403_I_TRAEK:
             raise AutentifikationsFejl(
-                f"SBSYS afviste servicekontoen (HTTP 403) {i_traek} gange i træk",
+                f"SBSYS afviste servicekontoen (HTTP 403) på {i_traek} forskellige adresser i træk",
                 http_status=403, korrelations_id=korrelations_id, krop=svar.text[:500])
         raise AdgangNaegtet(
             f"{operation}: HTTP 403 - servicekontoen har ikke adgang til denne sag",
@@ -119,7 +123,7 @@ class SbsysKlient:
     def _nulstil_403(self) -> None:
         if self._forbudt_i_traek:
             with self._forbudt_laas:
-                self._forbudt_i_traek = 0
+                self._forbudt_i_traek.clear()
 
     @staticmethod
     def _byg_token_udbyder(i: SbsysIndstillinger) -> TokenUdbyder | None:
@@ -187,7 +191,7 @@ class SbsysKlient:
                 # skal kunne VISE afvisningen — kroppen og www-authenticate
                 # siger hvorfor tokenet afvises (BU-API'et 17-11-2026).
                 if svar.status_code == 403 and 403 not in forventede_status:
-                    self._afvist_403(operation, korrelations_id, svar)
+                    self._afvist_403(operation, korrelations_id, svar, sti)
                 self._nulstil_403()
                 if svar.status_code == 401 and 401 not in forventede_status:
                     raise AutentifikationsFejl(
