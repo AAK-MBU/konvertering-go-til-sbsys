@@ -31,6 +31,19 @@ class Verden:
         self.mappe_dokumenter, self.hovedgrupper = 3, {}
         self.registrerede: list[dict] = []
         self.reg_fejl = None
+        # Adgangslisten (23-12-2026): institutionens regler og mappens liste.
+        self.regler = [
+            {"sikkerhedsgruppeId": 4999, "institutionId": 7228, "gruppe": None,
+             "giverAdgangTilLukkedeSager": True},
+            {"sikkerhedsgruppeId": 4764, "institutionId": 7228, "gruppe": None,
+             "giverAdgangTilLukkedeSager": True},
+            {"sikkerhedsgruppeId": 4740, "institutionId": 7228, "gruppe": "G1",
+             "giverAdgangTilLukkedeSager": False},
+            {"sikkerhedsgruppeId": 1, "institutionId": 1, "gruppe": None,
+             "giverAdgangTilLukkedeSager": True}]
+        self.adgang = {"Id": 77, "Navn": "sæt", "Sikkerhedsgrupper": [{"Id": 2200}],
+                       "Brugere": [{"Id": 5}]}
+        self.adgang_put: list[dict] = []
 
     # database
     def hent_en(self, sql, *p):
@@ -81,6 +94,13 @@ class Verden:
                 raise self.reg_fejl
             self.registrerede.append(kw["json"])
             krop = {"id": 1, **kw["json"]}
+        elif sti == "/api/institutionsikkerhedsgruppe/search":
+            krop = self.regler
+        elif metode == "GET" and sti == "/api/sag/900/securityset":
+            krop = json.loads(json.dumps(self.adgang))
+        elif metode == "PUT" and sti == "/api/sag/900/securityset":
+            self.adgang_put.append(kw["json"])
+            self.adgang = kw["json"]
         elif metode == "GET" and sti == "/api/sag/900":
             krop = {"Id": 900, "PrimaryPart": {"PartId": 55, "PartType": "Person"}}
         elif sti == "/api/sag/template":
@@ -302,6 +322,54 @@ def test_fejl_ved_registrering_afviser_ikke_mappen():
     v.reg_fejl = None
     loader.luk_digital_mappe(NR)
     assert len(v.registrerede) == 1, "næste kørsel prøver igen"
+
+
+# -- Adgangslisten på de lukkede mapper (23-12-2026) ------------------------
+
+def test_lukket_mappe_faar_institutionens_lukkede_grupper():
+    """Sag 119116 fik skabelonens 'Ledelse'; reglen siger andre grupper. Nu:
+    præcis institutionens grupper med adgang til lukkede sager, ingen personer."""
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    loader.luk_digital_mappe(NR)
+    (put,) = v.adgang_put
+    assert put["Sikkerhedsgrupper"] == [{"Id": 4764}, {"Id": 4999}]
+    assert put["Brugere"] == []
+    assert put["Id"] == 77, "resten af sættet sendes uændret tilbage"
+    (_, _, soeg, _), = [k for k in v.kald_log if k[1] == "/api/institutionsikkerhedsgruppe/search"]
+    assert soeg == {"institutionType": "Uddannelse", "institutionId": 7228}
+
+
+def test_rigtige_grupper_sendes_ikke_igen():
+    v = Verden()
+    v.adgang = {"Id": 77, "Sikkerhedsgrupper": [{"Id": 4999}, {"Id": 4764}], "Brugere": []}
+    loader = v.loader()
+    v.koer(loader)
+    loader.luk_digital_mappe(NR)
+    assert not v.adgang_put
+
+
+def test_allerede_registreret_mappe_faar_rettet_adgangen():
+    """De tre mapper oprettet før rettelsen (92115, 119115, 119116) rettes ved
+    en genkørsel, selv om de allerede er registreret."""
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    v.registrerede.append({"sagId": 900})
+    loader.luk_digital_mappe(NR)
+    assert len(v.registrerede) == 1 and len(v.adgang_put) == 1
+
+
+def test_ingen_lukkede_grupper_giver_advarsel_og_intet_put():
+    v = Verden()
+    v.regler = [r for r in v.regler if not r["giverAdgangTilLukkedeSager"]]
+    afvist = []
+    loader = v.loader()
+    loader._afvis = lambda n, regel, *a, **kw: afvist.append(regel)
+    v.koer(loader)
+    assert loader.luk_digital_mappe(NR) is True
+    assert afvist == ["dm_adgang_ikke_sat"] and not v.adgang_put
 
 
 def test_payload_viser_registreringen():

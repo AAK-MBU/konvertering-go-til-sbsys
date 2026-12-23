@@ -99,6 +99,10 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
     # ikke som en DM. Bekræftet i prod 21-12-2026 (sag 92115).
     "registrer_digital_mappe": Operation("POST", "/api/digitalmappe", (200, 201)),   # [v]
     "hent_digitale_mapper":    Operation("POST", "/api/digitalmappe/by-sag-ids", (200,)),  # [v] kun læsning
+    # Institutionens sikkerhedsgrupper (core, kun læsning, 23-12-2026). Dem med
+    # giverAdgangTilLukkedeSager er præcis grupperne på SBSYS' egne LUKKEDE mapper.
+    "soeg_institutionssikkerhedsgrupper": Operation(
+        "POST", "/api/institutionsikkerhedsgruppe/search", (200,)),                 # [v] kun læsning
     "tilknyt_kladde_delforloeb": Operation(
         "POST", "/api/delforloeb/{delforloeb_id}/kladde", (200, 201, 204)),          # [s]
     # Kladder. Et dokument paa en sag i SBSYS er enten journaliseret eller

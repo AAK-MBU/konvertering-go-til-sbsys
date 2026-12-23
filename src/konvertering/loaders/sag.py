@@ -419,6 +419,7 @@ class SagLoader(Loader[Sag]):
         if any(isinstance(f, dict) and str(f.get("sagId")) == str(sag_id)
                for f in (fundne if isinstance(fundne, list) else [])):
             log.info("ELM: sag %s er allerede registreret som digital mappe", sag_id)
+            self._saet_lukket_adgang(objekt, sag_id, klient, type_, inst_id, kontekst)
             return
         op = e.operation("hent_sag", sag_id=sag_id)
         sag = self.k.klient.kald(op.metode, op.sti, operation="hent_sag",
@@ -436,6 +437,65 @@ class SagLoader(Loader[Sag]):
                     forventede_status=reg.forventede_status, gensend_usikre=False,
                     kontekst=kontekst)
         log.info("ELM: sag %s registreret som digital mappe (%s %s)", sag_id, type_, inst_id)
+        self._saet_lukket_adgang(objekt, sag_id, klient, type_, inst_id, kontekst)
+
+    def _saet_lukket_adgang(self, objekt: Sag, sag_id: str, klient: Any, type_: str,
+                            inst_id: int, kontekst: dict[str, Any]) -> None:
+        """Adgangslisten på en LUKKET mappe vi har oprettet = præcis institutionens
+        grupper med 'giver adgang til lukkede sager', ingen personer - som SBSYS'
+        egne lukkede mapper (23-12-2026).
+
+        Registreringen sætter IKKE adgangslisten; mappen beholder skabelonens
+        standardgruppe. På skolerne er den tilfældigvis rigtig (Ledelse + AF),
+        men på dagtilbud fik sag 119116 'Ledelse', hvor reglen siger
+        'Dagtilbudsleder' + 'Pæd. leder'. Kører igen ved hver genkørsel, så
+        allerede oprettede mapper rettes. En fejl afviser ikke mappen, men står
+        som advarsel 'dm_adgang_ikke_sat', og næste kørsel prøver igen."""
+        e = self.k.endpoints
+        noegle = objekt.kilde_noegle
+        try:
+            soeg = e.operation("soeg_institutionssikkerhedsgrupper")
+            regler = klient.kald(soeg.metode, soeg.sti,
+                                 operation="soeg_institutionssikkerhedsgrupper",
+                                 json={"institutionType": type_, "institutionId": inst_id},
+                                 forventede_status=soeg.forventede_status,
+                                 kontekst=kontekst).krop
+            grupper = sorted({int(r["sikkerhedsgruppeId"])
+                              for r in (regler if isinstance(regler, list) else [])
+                              if isinstance(r, dict) and r.get("giverAdgangTilLukkedeSager")
+                              and r.get("sikkerhedsgruppeId") is not None
+                              and str(r.get("institutionId")) == str(inst_id)})
+            if not grupper:
+                raise PermanentFejl(f"Institutionen ({type_} {inst_id}) har ingen grupper med "
+                                    f"adgang til lukkede sager i SBSYS")
+            hent = e.operation("hent_adgangsliste", sag_id=sag_id)
+            liste = self.k.klient.kald(hent.metode, hent.sti, operation="hent_adgangsliste",
+                                       forventede_status=hent.forventede_status,
+                                       kontekst=kontekst).krop
+            if not isinstance(liste, dict):
+                raise PermanentFejl("hent_adgangsliste: svaret er ikke en adgangsliste")
+            nu = sorted(int(g["Id"]) for g in liste.get("Sikkerhedsgrupper") or []
+                        if isinstance(g, dict) and g.get("Id") is not None)
+            if nu == grupper and not liste.get("Brugere"):
+                log.info("ELM: sag %s har allerede de rigtige grupper %s", sag_id, grupper)
+                return
+            liste["Sikkerhedsgrupper"] = [{"Id": g} for g in grupper]
+            liste["Brugere"] = []
+            put = e.operation("opdater_adgangsliste", sag_id=sag_id)
+            self.k.klient.kald(put.metode, put.sti, operation="opdater_adgangsliste",
+                               json=liste, forventede_status=put.forventede_status,
+                               kontekst=kontekst)
+            log.info("ELM: sag %s adgangsliste sat til institutionens lukkede grupper %s "
+                     "(før: %s)", sag_id, grupper, nu)
+        except (VaertsnavnFejl, CertifikatFejl):
+            raise
+        except (PermanentFejl, ForbigaaendeFejl) as fejl:
+            log.warning("ELM: sag %s er lukket, men adgangslisten blev ikke sat: %s",
+                        sag_id, maskér(str(fejl)))
+            self._afvis(noegle, "dm_adgang_ikke_sat", "advarsel",
+                        f"Mappen er oprettet og lukket (sag {sag_id}), men adgangslisten er ikke "
+                        f"sat til institutionens lukkede grupper: {maskér(str(fejl))}",
+                        felt="adgangsliste", vaerdi=None)
 
     def _elm_payload(self, objekt: Sag) -> dict[str, Any]:
         """Find mappen (kun læsning). Payloaden viser hvilken mappe der blev

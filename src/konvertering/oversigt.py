@@ -50,6 +50,8 @@ REGLER = {
     "elm_institution_type": "institutionens type i SBSYS passer ikke til skabelonen - ikke oprettet",
     "delforloeb_ukendt": "undermappen fra GO har intet delforløb i SBSYS - ikke overført",
     "delforloeb_mangler_i_mappen": "mappen i SBSYS mangler delforløbet - ikke overført",
+    "dm_adgang_ikke_sat": "lukket mappe oprettet, men adgangslisten er ikke sat - tjek mappen",
+    "dm_ikke_registreret": "lukket mappe oprettet, men ikke registreret som digital mappe",
 }
 
 # SBSYS' egne afvisninger har kun én regel ('sbsys_afviste'); teksten afgør
