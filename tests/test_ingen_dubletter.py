@@ -35,12 +35,17 @@ class Sbsys:
     def __init__(self, *svar, paa_sagen=(), gemmer=None):
         self.svar, self.paa_sagen, self.gemmer = list(svar), list(paa_sagen), gemmer
         self.uploads = self.opslag = 0
+        self.tilknytninger: list[tuple] = []
+        self.tilknyt_svar = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
             self.opslag += 1
             assert request.url.path == "/api/sag/77/dokumenter"
             return httpx.Response(200, json=self.paa_sagen)
+        if request.url.path.endswith("/dokument") and "/api/delforloeb/" in request.url.path:
+            self.tilknytninger.append((request.url.path, json.loads(request.content)))
+            return httpx.Response(self.tilknyt_svar, json={})
         self.uploads += 1
         svar = self.svar.pop(0)
         if self.gemmer and svar != 201:
@@ -181,3 +186,29 @@ def test_kendte_tager_kun_journaliserede_med():
     sql, p = kald[0]
     assert "sbsys_nummer LIKE" in sql and sql.count("?") == len(p) == 5
     assert json.dumps(p[-1]) == '"journaliseret"'
+
+
+# -- Genbrugt dokument knyttes til delforløbet (23-12-2026) -------------------
+
+def _send_til_delforloeb(loader, delforloeb=220377):
+    d = Dokument(kilde_noegle="D", sag_noegle="S", titel="Brev", fil_navn="f.pdf")
+    payload = {**loader.payload(d), modul.DELFORLOEB: delforloeb}
+    return loader.send(d, payload)
+
+
+def test_genbrugt_dokument_knyttes_til_delforloebet():
+    """4 ELM-dokumenter gemt trods en 500 stod uden delforløb. Nu knyttes de."""
+    s = Sbsys(500, gemmer=_reg(42))
+    loader, afvist = _loader(s)
+    assert _send_til_delforloeb(loader)[0] == "42"
+    assert s.tilknytninger == [("/api/delforloeb/220377/dokument",
+                                {"DokumentRegistreringId": 42})]
+    assert s.uploads == 1 and not afvist
+
+
+def test_fejlet_tilknytning_giver_advarsel_men_ingen_afvisning():
+    s = Sbsys(500, gemmer=_reg(42))
+    s.tilknyt_svar = 400
+    loader, afvist = _loader(s)
+    assert _send_til_delforloeb(loader)[0] == "42"
+    assert any("delforloeb_usikkert" in str(a) for a in afvist)

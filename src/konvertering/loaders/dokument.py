@@ -348,10 +348,32 @@ class DokumentLoader(Loader[Dokument]):
         log.info("Dokument %s var gemt trods fejlen (id=%s) - genbruges, sendes ikke igen",
                  kort_noegle(objekt.kilde_noegle), valgt["Id"])
         if delforloeb is not None:
-            self._afvis(objekt.kilde_noegle, "delforloeb_usikkert", "advarsel",
-                        f"Dokumentet blev gemt trods en fejl (id={valgt['Id']}). Tjek at det "
-                        f"ligger i delforløb {delforloeb}", felt="delforloeb")
+            self._tilknyt_genbrugt(objekt, delforloeb, valgt["Id"])
         return str(valgt["Id"]), _beskriv("journaliseret", "DokumentID", valgt.get("DokumentID"))
+
+    def _tilknyt_genbrugt(self, objekt: Dokument, delforloeb: int, registrering_id: Any) -> None:
+        """Et dokument SBSYS gemte trods en fejl, er gemt UDEN delforløb: fejlen
+        kom før tilknytningen (4 ELM-dokumenter 23-12-2026, alle uden
+        delforløb). Knyt det til nu. Fejler det, afvises dokumentet ikke - det
+        findes på sagen - men det står som advarsel 'delforloeb_usikkert'."""
+        op = self.k.endpoints.operation("tilknyt_dokument_delforloeb", delforloeb_id=delforloeb)
+        try:
+            self.k.klient.kald(op.metode, op.sti, operation="tilknyt_dokument_delforloeb",
+                               json={"DokumentRegistreringId": int(registrering_id)},
+                               forventede_status=op.forventede_status,
+                               kontekst={"objekt_type": "dokument",
+                                         "kilde_noegle": objekt.kilde_noegle})
+            log.info("Dokument %s (id=%s) knyttet til delforløb %s",
+                     kort_noegle(objekt.kilde_noegle), registrering_id, delforloeb)
+        except (VaertsnavnFejl, CertifikatFejl):
+            raise
+        except (PermanentFejl, ForbigaaendeFejl) as fejl:
+            log.warning("Dokument %s gemt, men ikke knyttet til delforløb %s: %s",
+                        kort_noegle(objekt.kilde_noegle), delforloeb, maskér(str(fejl)))
+            self._afvis(objekt.kilde_noegle, "delforloeb_usikkert", "advarsel",
+                        f"Dokumentet blev gemt trods en fejl (id={registrering_id}), men kunne "
+                        f"ikke knyttes til delforløb {delforloeb}: {maskér(str(fejl))}",
+                        felt="delforloeb")
 
     def send(self, objekt: Dokument, payload: dict[str, Any]) -> tuple[str, str | None]:
         sbsys_sag_id = self.k.idmap.sbsys_id(Objekttype.SAG, objekt.sag_noegle)

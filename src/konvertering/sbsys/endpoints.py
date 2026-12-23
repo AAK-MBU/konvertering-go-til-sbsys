@@ -105,6 +105,11 @@ STANDARD_OPERATIONER: dict[str, Operation] = {
         "POST", "/api/institutionsikkerhedsgruppe/search", (200,)),                 # [v] kun læsning
     "tilknyt_kladde_delforloeb": Operation(
         "POST", "/api/delforloeb/{delforloeb_id}/kladde", (200, 201, 204)),          # [s]
+    # Et journaliseret dokument på et delforløb, når det blev gemt trods en
+    # fejl og genbruges (23-12-2026: 4 genbrugte ELM-dokumenter stod uden
+    # delforløb). Krop {"DokumentRegistreringId": n}.
+    "tilknyt_dokument_delforloeb": Operation(
+        "POST", "/api/delforloeb/{delforloeb_id}/dokument", (200, 201, 204)),        # [s]
     # Kladder. Et dokument paa en sag i SBSYS er enten journaliseret eller
     # en kladde (GO's Journaliseret = 1/0), og de to former oprettes ad
     # hver sin vej. Stierne er bekraeftet 11-11-2026; kroppens feltnavne
