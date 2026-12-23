@@ -127,8 +127,15 @@ def er_navneopslagsfejl(fejl: BaseException) -> bool:
 
 
 class AutentifikationsFejl(SbsysFejl):
-    """401/403. Stopper hele kørslen — det giver ingen mening at brænde
-    5.000 objekter af på en udløbet servicekonto."""
+    """401, eller 403 mange gange i træk. Stopper hele kørslen — det giver
+    ingen mening at brænde 5.000 objekter af på en udløbet servicekonto."""
+
+
+class AdgangNaegtet(PermanentFejl):
+    """403 på ét bestemt objekt: servicekontoen må ikke røre DEN sag (set
+    22-12-2026 på 8 digitale mapper, journaliser_delforloeb). Kun dette
+    objekt afvises; kørslen fortsætter. Kommer 403 mange gange i træk, er
+    det kontoen selv, og så kastes AutentifikationsFejl i stedet."""
 
 
 class SbsysUtilgaengelig(KonverteringsFejl):

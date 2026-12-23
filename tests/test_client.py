@@ -11,8 +11,9 @@ import httpx
 import pytest
 
 from konvertering.config import SbsysIndstillinger
-from konvertering.sbsys.client import SbsysKlient
+from konvertering.sbsys.client import MAKS_403_I_TRAEK, SbsysKlient
 from konvertering.sbsys.errors import (
+    AdgangNaegtet,
     AutentifikationsFejl,
     ForbigaaendeFejl,
     PermanentFejl,
@@ -105,6 +106,38 @@ def test_401_kan_ses_naar_kalderen_beder_om_det():
                       forventede_status=tuple(range(100, 600)))
     assert svar.status == 401
     assert "invalid_token" in svar.headers["www-authenticate"]
+
+
+def test_403_afviser_kun_objektet():
+    """22-12-2026: 403 på én digital mappe stoppede workerens session. Nu er
+    det kun dette objekt - en PermanentFejl, uden SBSYS' fejltekst i beskeden."""
+    with _klient(lambda r: httpx.Response(403, text="sag med navn")) as k, \
+            pytest.raises(AdgangNaegtet) as fejl:
+        k.kald("POST", "/api/dokument/journaliser/1", operation="journaliser_delforloeb")
+    assert isinstance(fejl.value, PermanentFejl)
+    assert not isinstance(fejl.value, AutentifikationsFejl)
+    assert "navn" not in str(fejl.value)
+
+
+def test_403_mange_i_traek_stopper_koerslen():
+    with _klient(lambda r: httpx.Response(403)) as k:
+        for _ in range(MAKS_403_I_TRAEK - 1):
+            with pytest.raises(AdgangNaegtet):
+                k.kald("GET", "/api/sag/1", operation="hent_sag")
+        with pytest.raises(AutentifikationsFejl):
+            k.kald("GET", "/api/sag/1", operation="hent_sag")
+
+
+def test_403_taeller_forfra_efter_et_svar():
+    svar = iter([403] * (MAKS_403_I_TRAEK - 1) + [200] + [403] * (MAKS_403_I_TRAEK - 1))
+    with _klient(lambda r: httpx.Response(next(svar), json={})) as k:
+        for _ in range(MAKS_403_I_TRAEK - 1):
+            with pytest.raises(AdgangNaegtet):
+                k.kald("GET", "/api/sag/1", operation="hent_sag")
+        k.kald("GET", "/api/sag/1", operation="hent_sag")
+        for _ in range(MAKS_403_I_TRAEK - 1):
+            with pytest.raises(AdgangNaegtet):
+                k.kald("GET", "/api/sag/1", operation="hent_sag")
 
 
 def test_timeout_genforsoeges():

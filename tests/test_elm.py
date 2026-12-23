@@ -240,7 +240,9 @@ def test_mapping_filen_bruger_sbsys_stavemaaderne():
         .open(encoding="utf-8-sig"), delimiter=";"))
     maal = {r["go_vaerdi"]: r["sbsys_vaerdi"] for r in raekker}
     assert maal["skole|Meddelelsesbog"] == "Handleplaner/Meddelelsesbog"
-    assert maal["specialskole|Fritagelser"] == "Fritagelse"
+    # 22-12-2026: prod staver "Fritagelser" (som arket). "Fritagelse" fandtes
+    # ikke i nogen mappe og gav delforloeb_mangler_i_mappen.
+    assert maal["specialskole|Fritagelser"] == "Fritagelser"
     assert maal["specialskole|Afgangsprøver og praktik"] == "Afgangsprøve og praktik"
     assert {r["go_vaerdi"].split("|")[0] for r in raekker} == {
         "skole", "dagtilbud", "klub", "specialskole", "specialdagtilbud", "specialklub"}
