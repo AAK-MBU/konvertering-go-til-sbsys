@@ -316,3 +316,16 @@ def test_afvisningens_aarsag_staar_i_workitemets_tekst():
     assert all(m.group(0).startswith("a.beskrivelse LIKE")
                for m in re.finditer(r"a\.beskrivelse\s*\w*", sql)), "aldrig beskrivelsen ud"
     assert p == (7, "PPR-1", "PPR-1", "PPR-1")
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_lukket_mappe_genaabnes_foer_dokumenterne(dry_run):
+    """ELM-mappen vi oprettede kan være lukket for tidligt (24-12-2026). Den
+    genåbnes FØR dokumenterne sendes - og aldrig i dry-run."""
+    s, ld = _koersel(Resultat(behandlet=1, indlaest=1), dry_run=dry_run)
+    raekkefoelge: list[str] = []
+    ld["sag"].genaabn_lukket_mappe = lambda n: raekkefoelge.append(f"genåbn {n}")
+    dok = ld["dokument"].koer_for_sag
+    ld["dokument"].koer_for_sag = lambda n: (raekkefoelge.append("dokumenter"), dok(n))[1]
+    s.koer("ELM-1")
+    assert raekkefoelge == (["dokumenter"] if dry_run else ["genåbn ELM-1", "dokumenter"])

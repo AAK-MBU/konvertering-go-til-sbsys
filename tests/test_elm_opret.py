@@ -45,9 +45,17 @@ class Verden:
                        "Brugere": [{"Id": 5}]}
         self.adgang_put: list[dict] = []
         self.kladder, self.status_fejl = 0, None
+        # Mappen lukket for tidligt (25-12-2026): SBSYS' status og genåbningen.
+        self.sbsys_status, self.undermappe_mangler, self.mangler_param = 6, 0, None
+        self.status_put: list[dict] = []
 
     # database
     def hent_en(self, sql, *p):
+        if "AS vores" in sql:
+            return {"vores": int(any(i == p[0] and t.startswith(p[1])
+                                     for i, t in self.idmap_.values()))}
+        if "d.sag_noegle = CAST" in sql:
+            return {"antal": self.undermappe_mangler}
         if "er_kladde = 1" in sql:
             assert p == ("ELM-2024-000001-", CPR, "751090")
             return {"kladder": self.kladder}
@@ -59,6 +67,7 @@ class Verden:
         if "FROM stg.part" in sql:
             return {"part_type": "person", "cpr": CPR, "cvr": None, "navn": "GO Navn"}
         if "LEFT   JOIN konv.id_map" in sql:
+            self.mangler_param = p
             return {"antal": self.mangler}
         if "COUNT(*)" in sql:
             return {"antal": self.dokumenter}
@@ -98,8 +107,11 @@ class Verden:
                 raise self.reg_fejl
             self.registrerede.append(kw["json"])
             krop = {"id": 1, **kw["json"]}
-        elif sti == "/api/sag/900/status" and self.status_fejl:
-            raise self.status_fejl
+        elif sti == "/api/sag/900/status":
+            if self.status_fejl:
+                raise self.status_fejl
+            self.status_put.append(kw["json"])
+            self.sbsys_status = kw["json"]["SagsStatusID"]
         elif sti == "/api/institutionsikkerhedsgruppe/search":
             krop = self.regler
         elif metode == "GET" and sti == "/api/sag/900/securityset":
@@ -108,7 +120,8 @@ class Verden:
             self.adgang_put.append(kw["json"])
             self.adgang = kw["json"]
         elif metode == "GET" and sti == "/api/sag/900":
-            krop = {"Id": 900, "PrimaryPart": {"PartId": 55, "PartType": "Person"}}
+            krop = {"Id": 900, "PrimaryPart": {"PartId": 55, "PartType": "Person"},
+                    "SagsStatus": {"Id": self.sbsys_status}}
         elif sti == "/api/sag/template":
             if self.fejl:
                 raise self.fejl
@@ -504,3 +517,74 @@ def test_koeen_tager_den_foerste_tomme_lukkede_med():
     assert skal_i_koeen(tom, {}, {NR})
     assert not skal_i_koeen({"kilde_noegle": "ELM-2024-000001-002", "organisering_go": "ELM"},
                             {}, {NR})
+
+
+# -- Mappen lukket for tidligt (sag 134496 m.fl., 24-12-2026) ----------------
+
+N2 = "ELM-2024-000001-002"
+
+
+def test_lukketjekket_gaelder_hele_sbsys_mappen():
+    """Ikke kun præfiks + CPR + nummer: alle GO-numre på samme institution og
+    alle undermapper der peger på mappen (Ravnbakkeskolen 282222/751006)."""
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    loader.luk_digital_mappe(NR)
+    assert v.mangler_param == ("751090", "751090", CPR, "900")
+
+
+def test_undermappe_der_fandt_vores_mappe_kan_lukke_den():
+    """Det andet GO-nummer fandt mappen ved søgning (ikke OPRETTET i sin egen
+    id_map-række). Den er stadig vores og skal lukkes, når alt er inde."""
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    v.idmap_[N2] = ("900", "EKSISTERENDE digital mappe, ikke oprettet")
+    assert loader.luk_digital_mappe(N2) is True
+    assert v.status_put[-1]["SagsStatusID"] == 4
+
+
+def test_lukket_vores_mappe_genaabnes_foer_dokumenterne():
+    from konvertering.loaders.sag import GENAABNET
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    v.idmap_[N2] = ("900", "EKSISTERENDE digital mappe, ikke oprettet")
+    v.sbsys_status, v.undermappe_mangler = 4, 2
+    assert loader.genaabn_lukket_mappe(N2) is True
+    assert v.status_put == [{"SagsStatusID": 6, "Kommentar": GENAABNET}]
+    assert CPR not in GENAABNET
+
+
+@pytest.mark.parametrize("status, mangler", [(6, 2), (4, 0)])
+def test_genaabnes_ikke_naar_den_er_aaben_eller_intet_mangler(status, mangler):
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    v.sbsys_status, v.undermappe_mangler = status, mangler
+    assert loader.genaabn_lukket_mappe(NR) is False
+    assert not v.status_put
+
+
+def test_sbsys_egen_mappe_genaabnes_aldrig():
+    v = Verden(mapper=[{"Id": 7, "Nummer": "n", "SagsTitel": "DM – Barn Barnesen – Langagerskolen"}])
+    loader = v.loader()
+    v.koer(loader)
+    v.sbsys_status, v.undermappe_mangler = 4, 2
+    assert loader.genaabn_lukket_mappe(NR) is False
+    assert not [k for k in v.kald_log if k[1].endswith("/status")]
+
+
+def test_fejlet_genaabning_giver_laesbar_advarsel():
+    from konvertering.oversigt import REGLER
+    from konvertering.sbsys.errors import PermanentFejl
+    v = Verden()
+    afvist = []
+    loader = v.loader()
+    loader._afvis = lambda n, regel, *a, **kw: afvist.append(regel)
+    v.koer(loader)
+    v.sbsys_status, v.undermappe_mangler = 4, 1
+    v.status_fejl = PermanentFejl("opdater_sagsstatus: HTTP 400")
+    assert loader.genaabn_lukket_mappe(NR) is False
+    assert afvist == ["dm_ikke_genaabnet"] and "dm_ikke_genaabnet" in REGLER

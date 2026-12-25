@@ -55,6 +55,7 @@ REGLER = {
     "status_ikke_sat": "sagens status kunne ikke sættes i SBSYS",
     "dm_adgang_ikke_sat": "lukket mappe oprettet, men adgangslisten er ikke sat - tjek mappen",
     "dm_ikke_registreret": "lukket mappe oprettet, men ikke registreret som digital mappe",
+    "dm_ikke_genaabnet": "mappen blev lukket for tidligt og kunne ikke genåbnes - dokumenterne venter",
 }
 
 # SBSYS' egne afvisninger har kun én regel ('sbsys_afviste'); teksten afgør

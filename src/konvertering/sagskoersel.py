@@ -232,6 +232,12 @@ class SagsKoersel:
                          "sagen er indlæst")
             return res
 
+        # ELM: blev mappen vi oprettede lukket, før denne undermappes dokumenter
+        # var inde, genåbnes den først - ellers afviser SBSYS dem (25-12-2026).
+        genaabn = getattr(self.loadere["sag"], "genaabn_lukket_mappe", None)
+        if genaabn is not None and not res.dry_run:
+            genaabn(sag_noegle)
+
         # 2+3) Dokumenter og indsatser — kun dem der mangler.
         for t in TRIN[1:]:
             res.trin[t] = self.loadere[t].koer_for_sag(sag_noegle)

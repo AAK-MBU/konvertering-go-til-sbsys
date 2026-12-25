@@ -660,38 +660,97 @@ class SagLoader(Loader[Sag]):
         raekke = self._hent_en(sag_noegle)
         if not raekke or organisering(raekke) != ELM:
             return False
-        post = self.k.idmap.hent(Objekttype.SAG, sag_noegle)
-        if not post or not (post.sbsys_nummer or "").startswith(OPRETTET):
+        sag_id = self._vores_mappe(sag_noegle)
+        if sag_id is None:
             return False
         try:
             objekt = self._byg_elm(raekke)
         except UdeladtMedVilje:
             return False
-        mangler = self.k.db.hent_en(
-            """
-            SELECT COUNT(*) AS antal
-            FROM   stg.sag s
-            JOIN   stg.dokument d ON d.sag_noegle = s.kilde_noegle
-            LEFT   JOIN konv.id_map m
-                   ON  m.kilde_system = 'GO' AND m.objekt_type = 'dokument'
-                   AND m.kilde_noegle = d.kilde_noegle
-                   AND m.status IN ('loaded', 'skipped', 'manual')
-            WHERE  s.kilde_noegle LIKE CAST(? AS VARCHAR(200)) + '%'
-              AND  s.primaer_part_noegle = CAST(? AS VARCHAR(200))
-              AND  JSON_VALUE(s.raa_json, '$.Institution') = ?
-              AND  m.id_map_id IS NULL
-            """, mappe_praefiks(sag_noegle), objekt.primaer_part_noegle, objekt.elm_nummer)
-        if (mangler or {}).get("antal") != 0 or not objekt.status:
+        if self._mappen_mangler(objekt, sag_id) != 0 or not objekt.status:
             return False
-        if not self._saet_status(objekt, str(post.sbsys_id), self.k.endpoints.byg_payload(
+        if not self._saet_status(objekt, sag_id, self.k.endpoints.byg_payload(
                 "sagsstatus", {"status": objekt.status, "kommentar": STATUSKOMMENTAR})):
             # Ikke lukket: ingen registrering og ingen lukket adgangsliste på en
             # åben mappe. Workitemet bliver pending; næste kørsel prøver igen.
             raise MappeIkkeLukket(
-                f"Mappen (sag {post.sbsys_id}) kunne ikke lukkes i SBSYS - se konv.afvist "
+                f"Mappen (sag {sag_id}) kunne ikke lukkes i SBSYS - se konv.afvist "
                 f"(status_ikke_sat)")
-        log.info("ELM: alle dokumenter i mappen er inde - status sat på sag %s", post.sbsys_id)
-        self._registrer_digital_mappe(objekt, str(post.sbsys_id))
+        log.info("ELM: alle dokumenter i mappen er inde - status sat på sag %s", sag_id)
+        self._registrer_digital_mappe(objekt, sag_id)
+        return True
+
+    def _vores_mappe(self, sag_noegle: str) -> str | None:
+        """SBSYS-id'et på undermappens mappe, hvis det er en mappe VI har
+        oprettet - også når denne undermappe fandt den via søgningen og ikke
+        selv oprettede den (fx et andet GO-institutionsnummer på samme
+        institution, 25-12-2026). Mapper SBSYS selv har oprettet: None."""
+        post = self.k.idmap.hent(Objekttype.SAG, sag_noegle)
+        if not post or not post.sbsys_id:
+            return None
+        if (post.sbsys_nummer or "").startswith(OPRETTET):
+            return str(post.sbsys_id)
+        r = self.k.db.hent_en(_VORES_MAPPE, str(post.sbsys_id), OPRETTET)
+        return str(post.sbsys_id) if (r or {}).get("vores") else None
+
+    def _mappen_mangler(self, objekt: Sag, sag_id: str) -> int:
+        """Dokumenter der endnu ikke er inde i HELE SBSYS-mappen - ikke kun i
+        GO-mappen (præfiks + CPR + nummer). Sag 134496 m.fl. (24-12-2026) blev
+        lukket for tidligt: Ravnbakkeskolen har to GO-numre (282222/751006),
+        et barn kan have to ELM-sager på samme institution, og et nyt CPR
+        giver en anden partnøgle - alle ender i samme SBSYS-mappe."""
+        r = self.k.db.hent_en(_MAPPEN_MANGLER, objekt.elm_nummer, objekt.elm_nummer,
+                              objekt.primaer_part_noegle, sag_id)
+        return int((r or {}).get("antal") or 0)
+
+    def genaabn_lukket_mappe(self, sag_noegle: str) -> bool:
+        """Er undermappens mappe en VI har oprettet og allerede lukket, og har
+        undermappen dokumenter der mangler? Så genåbnes mappen, før dokumenterne
+        sendes - en lukket sag afviser dem med 403 (33 mapper 24-12-2026).
+        luk_digital_mappe lukker den igen, når alt er inde, og sætter
+        adgangslisten igen. Mapper SBSYS selv har oprettet, røres aldrig."""
+        raekke = self._hent_en(sag_noegle)
+        if not raekke or organisering(raekke) != ELM:
+            return False
+        sag_id = self._vores_mappe(sag_noegle)
+        if sag_id is None:
+            return False
+        r = self.k.db.hent_en(_UNDERMAPPEN_MANGLER, sag_noegle)
+        if not (r or {}).get("antal"):
+            return False
+        m = self.k.kodelister
+        lukket = m.slaa_op("sagsstatus", f"Lukket|{ELM}", paakraevet=False)
+        aaben = m.slaa_op("sagsstatus", "Åben", paakraevet=False)
+        kontekst = {"objekt_type": "sag", "kilde_noegle": sag_noegle}
+        e = self.k.endpoints
+        try:
+            hent = e.operation("hent_sag", sag_id=sag_id)
+            sag = self.k.klient.kald(hent.metode, hent.sti, operation="hent_sag",
+                                     forventede_status=hent.forventede_status,
+                                     kontekst=kontekst).krop
+            status = ((sag or {}).get("SagsStatus") or {}).get("Id") \
+                if isinstance(sag, dict) else None
+            if status is None or str(status) != str(lukket):
+                return False
+            if not aaben:
+                raise PermanentFejl("sagsstatus 'Åben' mangler i kodelisten")
+            op = e.operation("opdater_sagsstatus", sag_id=sag_id)
+            self.k.klient.kald(op.metode, op.sti, operation="opdater_sagsstatus",
+                               json=e.byg_payload("sagsstatus", {"status": aaben,
+                                                                 "kommentar": GENAABNET}),
+                               forventede_status=op.forventede_status, kontekst=kontekst)
+        except (VaertsnavnFejl, CertifikatFejl):
+            raise
+        except (PermanentFejl, ForbigaaendeFejl) as fejl:
+            log.warning("ELM: sag %s er lukket og kunne ikke genåbnes: %s",
+                        sag_id, maskér(str(fejl)))
+            self._afvis(sag_noegle, "dm_ikke_genaabnet", "advarsel",
+                        f"Mappen (sag {sag_id}) er lukket, og de manglende dokumenter kan "
+                        f"ikke komme ind, før den er genåbnet: {maskér(str(fejl))}",
+                        felt="status", vaerdi=None)
+            return False
+        log.info("ELM: sag %s var lukket for tidligt - genåbnet, så de manglende dokumenter "
+                 "kan komme ind", sag_id)
         return True
 
     def _mappen_har_kladder(self, objekt: Sag) -> bool:
@@ -1498,6 +1557,64 @@ DM_OPRET = "_opret_digital_mappe"
 
 # Kommentaren paa statusskiftet efter oprettelsen. Ses i sagens statushistorik.
 STATUSKOMMENTAR = "Status overført ved konvertering fra GetOrganized"
+GENAABNET = ("Genåbnet ved konvertering fra GetOrganized for at tilføje manglende "
+             "dokumenter - lukkes igen af konverteringen")
+
+# Er mappen (SBSYS-id) en vi har oprettet? Også fundet af en anden undermappe.
+_VORES_MAPPE = """
+SELECT COUNT(*) AS vores
+FROM   konv.id_map
+WHERE  objekt_type = 'sag' AND status = 'loaded' AND kilde_system = 'GO'
+  AND  sbsys_id = CAST(? AS VARCHAR(100))
+  AND  sbsys_nummer LIKE CAST(? AS VARCHAR(100)) + '%'
+"""
+
+# Manglende dokumenter i HELE SBSYS-mappen (25-12-2026): barnets undermapper
+# på alle GO-numre med samme SBSYS-institution, på tværs af ELM-sager, plus
+# alle undermapper der allerede peger på mappen (fx et nyt CPR).
+_MAPPEN_MANGLER = """
+WITH inst AS (
+    SELECT k.go_vaerdi
+    FROM   map.kodeliste k
+    WHERE  k.liste = 'elm_institution' AND k.gyldig = 1
+      AND  k.sbsys_vaerdi = (SELECT TOP 1 x.sbsys_vaerdi FROM map.kodeliste x
+                             WHERE x.liste = 'elm_institution' AND x.gyldig = 1
+                               AND x.go_vaerdi = ?)
+    UNION
+    SELECT CAST(? AS NVARCHAR(200))
+), u AS (
+    SELECT s.kilde_noegle
+    FROM   stg.sag s
+    WHERE  s.organisering_go = N'ELM'
+      AND  s.primaer_part_noegle = CAST(? AS VARCHAR(200))
+      AND  JSON_VALUE(s.raa_json, '$.Institution') IN (SELECT go_vaerdi FROM inst)
+    UNION
+    SELECT i.kilde_noegle
+    FROM   konv.id_map i
+    WHERE  i.objekt_type = 'sag' AND i.status = 'loaded' AND i.kilde_system = 'GO'
+      AND  i.sbsys_id = CAST(? AS VARCHAR(100))
+)
+SELECT COUNT(*) AS antal
+FROM   u
+JOIN   stg.dokument d ON d.sag_noegle = u.kilde_noegle
+LEFT   JOIN konv.id_map m
+       ON  m.kilde_system = 'GO' AND m.objekt_type = 'dokument'
+       AND m.kilde_noegle = d.kilde_noegle
+       AND m.status IN ('loaded', 'skipped', 'manual')
+WHERE  m.id_map_id IS NULL
+"""
+
+# Har denne ene undermappe dokumenter der ikke er inde?
+_UNDERMAPPEN_MANGLER = """
+SELECT COUNT(*) AS antal
+FROM   stg.dokument d
+LEFT   JOIN konv.id_map m
+       ON  m.kilde_system = 'GO' AND m.objekt_type = 'dokument'
+       AND m.kilde_noegle = d.kilde_noegle
+       AND m.status IN ('loaded', 'skipped', 'manual')
+WHERE  d.sag_noegle = CAST(? AS VARCHAR(200))
+  AND  m.id_map_id IS NULL
+"""
 
 
 def _cifre(nummer: str) -> str:
