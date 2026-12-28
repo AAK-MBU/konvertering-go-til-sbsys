@@ -588,3 +588,28 @@ def test_fejlet_genaabning_giver_laesbar_advarsel():
     v.status_fejl = PermanentFejl("opdater_sagsstatus: HTTP 400")
     assert loader.genaabn_lukket_mappe(NR) is False
     assert afvist == ["dm_ikke_genaabnet"] and "dm_ikke_genaabnet" in REGLER
+
+
+# -- Oprydning 25-12-2026 -----------------------------------------------------
+
+def test_nummer_uden_mapping_siger_at_institutionen_ikke_findes():
+    """De røde rækker: GO har nummeret, men SBSYS kender ikke institutionen.
+    Før stod der "ingen institution i GO"."""
+    v = Verden()
+    loader = v.loader(elm_institution=None)
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(loader.byg(v.raekke()))
+    assert e.value.regel == "elm_institution_ukendt" and e.value.vaerdi == "751090"
+    assert not [k for k in v.kald_log if k[1] == "/api/sag/search"], "ingen søgning uden navn"
+
+
+def test_allerede_lukket_mappe_lukkes_ikke_igen():
+    """Ingen ekstra linje i statushistorikken - men registrering og
+    adgangsliste tjekkes stadig."""
+    v = Verden()
+    loader = v.loader()
+    v.koer(loader)
+    v.sbsys_status = 4
+    assert loader.luk_digital_mappe(NR) is True
+    assert not v.status_put
+    assert v.registrerede and v.adgang_put

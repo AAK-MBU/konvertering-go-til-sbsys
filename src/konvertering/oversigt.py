@@ -43,7 +43,7 @@ REGLER = {
     "dm_ikke_fundet": "barnet har ingen digital mappe på institutionen i SBSYS - ikke overført",
     "dm_tvetydig": "barnet har flere digitale mapper på institutionen i SBSYS - ikke overført",
     "dm_uden_institution": "ELM-mappen har ingen institution i GO - ikke overført",
-    "elm_institution_ukendt": "institutionen findes ikke i SBSYS - den lukkede mappe oprettes ikke",
+    "elm_institution_ukendt": "institutionen findes ikke i SBSYS - mappen kan ikke findes eller oprettes",
     "elm_institution_uden_mapper": ("institutionen har ingen digitale mapper eller systembruger "
                                     "i SBSYS - den lukkede mappe oprettes ikke "
                                     "(besluttet 23-12-2026)"),

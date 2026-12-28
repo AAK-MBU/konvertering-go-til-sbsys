@@ -518,6 +518,14 @@ class SagLoader(Loader[Sag]):
         soeskende = self._elm_soeskende(objekt)
         if (egen := self._egen_mappe(soeskende)) is not None:
             return {DIGITAL_MAPPE: egen}
+        if objekt.elm_nummer and not (objekt.elm_institution or "").strip():
+            # Nummeret står ikke i mappingen: institutionen findes ikke i SBSYS
+            # (de røde rækker i arket). Før stod der "ingen institution i GO",
+            # hvad der var forkert - GO har nummeret (25-12-2026).
+            raise ValideringsFejl(
+                f"Institution {objekt.elm_nummer} findes ikke i SBSYS ({INSTITUTION_LISTE}) - "
+                f"mappen kan hverken findes eller oprettes",
+                regel="elm_institution_ukendt", felt="institution", vaerdi=objekt.elm_nummer)
         try:
             return {DIGITAL_MAPPE: self._mapper.find(_formatér_nummer(cpr, False),
                                                      objekt.elm_institution)}
@@ -669,6 +677,17 @@ class SagLoader(Loader[Sag]):
             return False
         if self._mappen_mangler(objekt, sag_id) != 0 or not objekt.status:
             return False
+        kontekst = {"objekt_type": "sag", "kilde_noegle": sag_noegle}
+        try:
+            nu = self._sbsys_status(sag_id, kontekst)
+        except (PermanentFejl, ForbigaaendeFejl):
+            nu = None   # ukendt: luk som før - en ekstra statuslinje skader ikke
+        if nu is not None and str(nu) == str(objekt.status):
+            # Allerede lukket (fx af en anden undermappe): ingen ny linje i
+            # statushistorikken. Registrering og adgangsliste tjekkes stadig.
+            log.info("ELM: sag %s er allerede lukket", sag_id)
+            self._registrer_digital_mappe(objekt, sag_id)
+            return True
         if not self._saet_status(objekt, sag_id, self.k.endpoints.byg_payload(
                 "sagsstatus", {"status": objekt.status, "kommentar": STATUSKOMMENTAR})):
             # Ikke lukket: ingen registrering og ingen lukket adgangsliste på en
@@ -703,6 +722,14 @@ class SagLoader(Loader[Sag]):
                               objekt.primaer_part_noegle, sag_id)
         return int((r or {}).get("antal") or 0)
 
+    def _sbsys_status(self, sag_id: str, kontekst: dict[str, Any]) -> Any:
+        """Sagens status-id i SBSYS lige nu (SagDto.SagsStatus.Id), eller None."""
+        hent = self.k.endpoints.operation("hent_sag", sag_id=sag_id)
+        sag = self.k.klient.kald(hent.metode, hent.sti, operation="hent_sag",
+                                 forventede_status=hent.forventede_status,
+                                 kontekst=kontekst).krop
+        return ((sag or {}).get("SagsStatus") or {}).get("Id") if isinstance(sag, dict) else None
+
     def genaabn_lukket_mappe(self, sag_noegle: str) -> bool:
         """Er undermappens mappe en VI har oprettet og allerede lukket, og har
         undermappen dokumenter der mangler? Så genåbnes mappen, før dokumenterne
@@ -724,12 +751,7 @@ class SagLoader(Loader[Sag]):
         kontekst = {"objekt_type": "sag", "kilde_noegle": sag_noegle}
         e = self.k.endpoints
         try:
-            hent = e.operation("hent_sag", sag_id=sag_id)
-            sag = self.k.klient.kald(hent.metode, hent.sti, operation="hent_sag",
-                                     forventede_status=hent.forventede_status,
-                                     kontekst=kontekst).krop
-            status = ((sag or {}).get("SagsStatus") or {}).get("Id") \
-                if isinstance(sag, dict) else None
+            status = self._sbsys_status(sag_id, kontekst)
             if status is None or str(status) != str(lukket):
                 return False
             if not aaben:
