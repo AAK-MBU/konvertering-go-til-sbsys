@@ -494,6 +494,15 @@ def _parser() -> argparse.ArgumentParser:
     kald.add_argument("--jatak", action="store_true",
                       help="Påkrævet for POST/PUT/PATCH/DELETE — de kan ændre data")
 
+    tdf = under.add_parser(
+        "tilknyt-delforloeb",
+        help="Knyt dokumenter/kladder der står uden delforløb til deres delforløb (liste fra SSMS)")
+    tdf.add_argument("--fil", type=Path, required=True,
+                     help="CSV fra SSMS: art, reg, delf, sag")
+    tdf.add_argument("--graense", type=int, default=None, help="Kun de første N (til test)")
+    tdf.add_argument("--live", action="store_true", default=argparse.SUPPRESS,
+                     help="Send rigtigt til SBSYS. Uden dette flag køres dry-run.")
+
     under.add_parser("env", help="Vis hvilken .env der læses, og hvad der mangler")
 
     vaerdi = under.add_parser(
@@ -658,7 +667,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     opsaet_logging(settings)
 
-    if settings.dry_run:
+    if args.kommando == "kald":
+        # kald styres af --jatak, ikke --live (28-12-2026: loggen sagde DRY-RUN,
+        # men POST'en blev sendt).
+        log.info("kald: GET/OPTIONS sendes altid; POST/PUT/PATCH kun med --jatak")
+    elif settings.dry_run:
         log.info("DRY-RUN — der sendes intet til SBSYS. Brug --live for rigtig kørsel.")
     elif settings.er_produktion:
         log.warning("LIVE mod PRODUKTION (%s)", settings.sbsys.base_url)
@@ -802,6 +815,9 @@ def _udfoer(args, settings: Settings) -> int:
                 r["manuel"], r["venter"], r["i_alt"],
             )
         return 0
+
+    if args.kommando == "tilknyt-delforloeb":
+        return _tilknyt_delforloeb(settings, args)
 
     if args.kommando == "kald":
         return _kald(settings, args)
@@ -1849,6 +1865,26 @@ _SIKRE_METODER = {"GET", "HEAD", "OPTIONS"}
 # — heller ikke med --jatak. Skal noget slettes, gøres det et sted hvor
 # nogen har taget stilling til det, ikke med vores værktøj i hånden kl. 03.
 _FORBUDTE_METODER = {"DELETE"}
+
+
+def _tilknyt_delforloeb(settings: Settings, args: argparse.Namespace) -> int:
+    from .tilknyt_delforloeb import laes_liste, resultat_sti, tilknyt
+    try:
+        raekker = laes_liste(args.fil)
+    except (OSError, ValueError) as e:
+        print(f"Listen kan ikke læses: {e}", file=sys.stderr)
+        return 2
+    resultat = resultat_sti(args.fil)
+    kontekst = byg_kontekst(settings)
+    try:
+        t = tilknyt(kontekst.klient, kontekst.endpoints, raekker, live=not settings.dry_run,
+                    resultat=resultat, graense=args.graense)
+    finally:
+        kontekst.klient.luk()
+    log.info("=== tilknyt-delforloeb: %s ===", ", ".join(f"{k} {v}" for k, v in t.items()))
+    if not settings.dry_run:
+        log.info("Resultat: %s", resultat)
+    return 0 if not t.get("fejl") else 1
 
 
 def _kald(settings: Settings, args: argparse.Namespace) -> int:
