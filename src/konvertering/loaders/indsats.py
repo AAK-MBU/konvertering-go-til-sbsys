@@ -33,6 +33,11 @@ Psykolog, ABA ...). Alle tre id'er i tripellet slås op på typen. GO's
 
 **En tom Fra-dato bliver 1900-01-01** — ikke en afvisning.
 
+**Til før Fra: slutdatoen udelades** (PPR 29-12-2026). SBSYS afviser ellers
+indsatsen ("PeriodeSlut must be after PeriodeStart"). Indsatsen oprettes som
+åben, og de oprindelige datoer skrives som advarsel (`slutdato_foer_start`)
+i `konv.afvist`, så PPR kan få listen og rette dem i SBSYS.
+
 **Nogle typer konverteres ikke** ("data skal IKKE konverteres"). De står i
 kodelisten med ``handling = ignorer`` og springes over.
 """
@@ -75,6 +80,9 @@ ENHEDSTYPER = ("Time", "Doegn", "Uge", "Maaned", "Aar", "Stk")
 # Konverteringsarket: "Hvis feltet er tomt i GO, skal fiktiv dato sættes
 # 1900-01-01 00:00:00" — for alle typer.
 FIKTIV_STARTDATO = datetime(1900, 1, 1)
+
+# Advarslens "kolonne" når slutdatoen udelades - GO's kolonnenavn.
+SLUTDATO_KOLONNE = "Til"
 
 
 class IndsatsLoader(Loader[Indsats]):
@@ -150,7 +158,8 @@ class IndsatsLoader(Loader[Indsats]):
             "tilbudId": int(objekt.tilbud),           # type: ignore[arg-type]
             "periodeStart": objekt.periode_start.isoformat(),
         }
-        if objekt.periode_slut:
+        slut_udeladt = bool(objekt.periode_slut and objekt.periode_slut < objekt.periode_start)
+        if objekt.periode_slut and not slut_udeladt:
             krop["periodeSlut"] = objekt.periode_slut.isoformat()
         if objekt.antal_enheder is not None:
             krop["antalEnheder"] = int(objekt.antal_enheder)
@@ -163,6 +172,17 @@ class IndsatsLoader(Loader[Indsats]):
         feltvaerdier = self._tilbudsfelter(objekt)
         if feltvaerdier:
             krop["feltVaerdier"] = feltvaerdier
+        if slut_udeladt:
+            # Efter _tilbudsfelter(), som sætter listen forfra.
+            fra = objekt.periode_start.date().isoformat()
+            til = objekt.periode_slut.date().isoformat()  # type: ignore[union-attr]
+            log.warning("indsats %s: Til (%s) før Fra (%s) — oprettes uden slutdato",
+                        kort_noegle(objekt.kilde_noegle), til, fra)
+            self._advarsler.setdefault(objekt.kilde_noegle, []).append(Advarsel(
+                SLUTDATO_KOLONNE,
+                f"Til ({til}) ligger før Fra ({fra}) - oprettet uden slutdato",
+                f"Fra {fra}, Til {til}",
+            ))
         return krop
 
     def _tilbudsfelter(self, objekt: Indsats) -> list[dict[str, Any]]:
@@ -231,6 +251,7 @@ class IndsatsLoader(Loader[Indsats]):
             # Sagsbehandleren får samme regel som på sagen, så ét udtræk af
             # konv.afvist viser alle der skal rettes (PPR 09-12-2026).
             regel = ("sagsbehandler_ukendt" if a.kolonne == SAGSBEHANDLER_KOLONNE
+                     else "slutdato_foer_start" if a.kolonne == SLUTDATO_KOLONNE
                      else "tilbudsfelt_udeladt")
             self._afvis(
                 objekt.kilde_noegle, regel, "advarsel",

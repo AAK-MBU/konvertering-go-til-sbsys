@@ -74,6 +74,53 @@ def test_aaben_indsats_har_ingen_slutdato():
     assert "periodeSlut" not in _loader().payload(_indsats())
 
 
+def test_slutdato_foer_startdato_udelades_med_advarsel():
+    """PPR 29-12-2026: Til før Fra -> indsatsen oprettes uden slutdato
+    (SBSYS afviser den ellers), og datoerne gemmes til PPR's liste."""
+    loader = _loader()
+    krop = loader.payload(_indsats(periode_slut=datetime(2022, 6, 30)))
+
+    assert "periodeSlut" not in krop
+    assert krop["periodeStart"].startswith("2023-02-01")
+    [a] = loader._advarsler["TEST-INDSATS-001"]
+    assert a.kolonne == "Til"
+    assert a.vaerdi == "Fra 2023-02-01, Til 2022-06-30"
+
+
+def test_samme_dag_som_start_er_en_gyldig_slutdato():
+    """Kun en slutdato FØR starten udelades - samme dag gik igennem i PPR."""
+    loader = _loader()
+    krop = loader.payload(_indsats(periode_slut=datetime(2023, 2, 1)))
+
+    assert krop["periodeSlut"].startswith("2023-02-01")
+    assert not loader._advarsler.get("TEST-INDSATS-001")
+
+
+def test_udeladt_slutdato_skrives_som_egen_regel_efter_oprettelse():
+    """Advarslen havner i konv.afvist som 'slutdato_foer_start' - ikke som
+    et udeladt tilbudsfelt - og først når indsatsen ER oprettet."""
+    afvist: list[tuple] = []
+
+    class Klient:
+        def kald(self, _m, sti, **_kw):
+            if "sag_foranstaltninger" in sti:
+                return SimpleNamespace(status=200, krop=[], korrelations_id="x")
+            return SimpleNamespace(status=200, krop={"foranstaltningSagId": 501},
+                                   korrelations_id="x")
+
+    loader = _loader(bu_klient=Klient(), idmap=SimpleNamespace(
+        sbsys_id=lambda *_: "42", kendte_sbsys_id=lambda *_: set()))
+    loader._afvis = lambda noegle, regel, alv, besked, **kw: afvist.append(  # type: ignore[method-assign]
+        (noegle, regel, alv, kw.get("vaerdi")))
+    objekt = _indsats(periode_slut=datetime(2022, 6, 30))
+    krop = loader.payload(objekt)
+    assert afvist == []
+
+    assert loader.send(objekt, {**krop, "sagId": 42}) == ("501", None)
+    assert afvist == [("TEST-INDSATS-001", "slutdato_foer_start", "advarsel",
+                       "Fra 2023-02-01, Til 2022-06-30")]
+
+
 def test_id_er_sendes_som_tal():
     """.NET-enden er int32. "1" er ikke 1."""
     krop = _loader().payload(_indsats())

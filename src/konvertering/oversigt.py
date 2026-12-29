@@ -22,6 +22,7 @@ from typing import Any
 REGLER = {
     "sagsbehandler_ukendt": "sagsbehandler sat til MBU Systemkonto",
     "tilbudsfelt_udeladt": "felt på indsats ikke overført",
+    "slutdato_foer_start": "indsatsens slutdato lå før startdatoen i GO - oprettet uden slutdato",
     "opretter_ukendt": "dokumentets opretter sat til MBU Systemkonto",
     "supplerende_ukendt": "supplerende sagsbehandler fra GO findes ikke i SBSYS - ikke på adgangslisten",
     "dokument_mulig_dublet": "et dokument kan ligge to gange på sagen",
