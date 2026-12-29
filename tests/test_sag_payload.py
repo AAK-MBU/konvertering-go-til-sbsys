@@ -569,6 +569,9 @@ def test_kle_og_facet_kommer_fra_skabelonen_og_slaas_ikke_op():
      "Budget 2024"),
     ({"organisering_go": "BOR", "sagstype_go": "X", "titel": "Borgersag"}, "Borgersag"),
     ({"organisering_go": "ELM", "sagstype_go": "X", "titel": " "}, "Uden titel"),
+    # Børneterapien (29-12-2026): aldrig GO's sagsnavn - det er barnets navn.
+    ({"organisering_go": "BOR", "sagstype_go": "MBU Sund Børneterapien",
+      "titel": "Barn Barnesen - fysioterapi"}, "Børneterapien"),
 ])
 def test_ppr_sager_faar_sagsprofilen_som_titel(raekke, titel):
     from konvertering.loaders.sag import sagstitel

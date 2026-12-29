@@ -503,6 +503,15 @@ def _parser() -> argparse.ArgumentParser:
     tdf.add_argument("--live", action="store_true", default=argparse.SUPPRESS,
                      help="Send rigtigt til SBSYS. Uden dette flag køres dry-run.")
 
+    oms = under.add_parser(
+        "omdoeb-sager",
+        help="Giv en bølges oprettede sager en ny titel (GET + PUT hele sagen)")
+    oms.add_argument("--boelge", required=True, help="Fx boerneterapien")
+    oms.add_argument("--titel", required=True, help='Den nye titel, fx "Børneterapien"')
+    oms.add_argument("--graense", type=int, default=None, help="Kun de første N (til test)")
+    oms.add_argument("--live", action="store_true", default=argparse.SUPPRESS,
+                     help="Send rigtigt til SBSYS. Uden dette flag køres dry-run.")
+
     under.add_parser("env", help="Vis hvilken .env der læses, og hvad der mangler")
 
     vaerdi = under.add_parser(
@@ -818,6 +827,9 @@ def _udfoer(args, settings: Settings) -> int:
 
     if args.kommando == "tilknyt-delforloeb":
         return _tilknyt_delforloeb(settings, args)
+
+    if args.kommando == "omdoeb-sager":
+        return _omdoeb_sager(settings, args)
 
     if args.kommando == "kald":
         return _kald(settings, args)
@@ -1882,6 +1894,26 @@ def _tilknyt_delforloeb(settings: Settings, args: argparse.Namespace) -> int:
     finally:
         kontekst.klient.luk()
     log.info("=== tilknyt-delforloeb: %s ===", ", ".join(f"{k} {v}" for k, v in t.items()))
+    if not settings.dry_run:
+        log.info("Resultat: %s", resultat)
+    return 0 if not t.get("fejl") else 1
+
+
+def _omdoeb_sager(settings: Settings, args: argparse.Namespace) -> int:
+    from .omdoeb_sager import hent_sager, omdoeb, resultat_sti
+    kontekst = byg_kontekst(settings)
+    try:
+        sager = hent_sager(kontekst.db, args.boelge)
+        if not sager:
+            print(f"Ingen oprettede sager i bølgen {args.boelge!r} (konv.id_map)", file=sys.stderr)
+            return 2
+        resultat = resultat_sti(Path("rapporter"), args.boelge)
+        t = omdoeb(kontekst.klient, kontekst.endpoints, sager, args.titel,
+                   live=not settings.dry_run, resultat=resultat, graense=args.graense)
+    finally:
+        kontekst.klient.luk()
+    log.info("=== omdoeb-sager %s: %s ===", args.boelge,
+             ", ".join(f"{k} {v}" for k, v in t.items()))
     if not settings.dry_run:
         log.info("Resultat: %s", resultat)
     return 0 if not t.get("fejl") else 1

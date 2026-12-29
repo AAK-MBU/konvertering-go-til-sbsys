@@ -153,10 +153,19 @@ def status_noegle(raekke: dict[str, Any], kodelister: Any) -> str | None:
     return saerlig if kodelister.findes("sagsstatus", saerlig) else status
 
 
+# Børneterapien-sagerne hedder "Børneterapien", ikke GO's sagsnavn (besked
+# 29-12-2026, efter oprettelsen - de oprettede er omdøbt med `konv omdoeb-sager`).
+BOERNETERAPIEN_PROFIL = "MBU Sund Børneterapien"
+BOERNETERAPIEN_TITEL = "Børneterapien"
+
+
 def sagstitel(raekke: dict[str, Any]) -> str:
     """PPR-sager får sagsprofilen som titel (Psykolog, ABA ...), uanset hvad
     GO's sagsnavn er — det er ofte barnets navn (besluttet 26-11-2026).
-    Emnesager, elevmapper og borgersager: GO's sagsnavn 1:1."""
+    Børneterapien: altid "Børneterapien" (29-12-2026).
+    Emnesager, elevmapper og øvrige borgersager: GO's sagsnavn 1:1."""
+    if (raekke.get("sagstype_go") or "").strip() == BOERNETERAPIEN_PROFIL:
+        return BOERNETERAPIEN_TITEL
     if (raekke.get("organisering_go") or "").strip().upper() == "PPR":
         profil = (raekke.get("sagstype_go") or "").strip()
         if profil:
