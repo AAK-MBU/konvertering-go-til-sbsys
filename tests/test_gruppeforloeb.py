@@ -250,6 +250,57 @@ def test_firmaet_oprettes_ikke_hvis_en_anden_worker_naaede_det():
     assert sag["PrimaryPart"]["PartId"] == 77
 
 
+# --- ophørt institution uden P-nummer: CVR-nummeret (29-12-2026) ----------
+
+CVR_NOEGLE = "CVR:35133933"
+BG_DATA = {"navn": "S/I Børnegalaksen Viby", "vej": "Karensmindevej", "husnr": "5",
+           "postnr": 8260, "by": "Viby J", "land": "DK", "branchekode": 852010,
+           "branchetekst": "x", "reklamebeskyttet": True}
+
+
+def _cvr_loader(klient: Klient) -> SagLoader:
+    loader = _loader(klient)
+    loader.k.kodelister = _kodelister(**{
+        f"pnummer_firma|{CVR_NOEGLE}": Opslag("35133933", "map", json.dumps(BG_DATA))})
+    return loader
+
+
+def test_cvr_noegle_genkendes():
+    from konvertering.loaders.sag import cvr_noegle
+    assert cvr_noegle("CVR:35133933") == "35133933"
+    assert cvr_noegle(" cvr: 35133933 ") == "35133933"
+    assert cvr_noegle(P) is None
+
+
+def test_institution_uden_p_nummer_soeges_og_oprettes_paa_cvr():
+    klient = Klient()
+    loader = _cvr_loader(klient)
+    s = _sag(firma_pnummer=CVR_NOEGLE)
+    loader.send(s, loader.payload(s))
+
+    soeg = [k["json"] for k in klient.log if k["sti"] == "/api/firma/search"]
+    assert soeg and all(j == {"CvrNummer": "35133933"} for j in soeg)
+    krop = next(k for k in klient.log if k["sti"] == "/api/firma" and k["metode"] == "POST")["json"]
+    assert krop["CvrNummer"] == "35133933" and "Pnummer" not in krop
+    assert krop["ErJuridiskEnhed"] is True and krop["Reklamebeskyttelse"] is True
+    assert krop["Navn"] == "S/I Børnegalaksen Viby"
+    sag = next(k for k in klient.log if k["sti"] == "/api/sag/template")["json"]
+    assert sag["PrimaryPart"] == {"PartId": 99, "PartType": "Firma"}
+
+
+def test_cvr_soegningen_tager_kun_den_juridiske_enhed():
+    """Samme CVR har mange P-enheder (Aarhus Kommune). Kun den uden P-nummer tæller."""
+    klient = Klient(firmaer=[{"Id": 5, "CvrNummer": "35133933", "Pnummer": "1000000009"},
+                             {"Id": 6, "CvrNummer": "35133933", "Pnummer": None, "Navn": "BG"}])
+    assert _cvr_loader(klient)._find_firma(CVR_NOEGLE) == (6, "BG")
+
+
+def test_p_nummer_firma_er_uaendret_ikke_juridisk_enhed():
+    krop = _loader(Klient())._firma_krop(P, FIRMA_DATA)
+    assert krop["Pnummer"] == P and krop["ErJuridiskEnhed"] is False
+    assert krop["Reklamebeskyttelse"] is False
+
+
 def test_firmakroppen_bruger_modellens_feltnavne():
     spec = json.loads(SPEC.read_text(encoding="utf-8"))["definitions"]
     firma = set(spec["ApiServer.Dto.Part.FirmaDtoV11"]["properties"])

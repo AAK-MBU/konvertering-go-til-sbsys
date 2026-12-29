@@ -207,6 +207,18 @@ GRUPPE_PRAEFIKS = "Gruppe:"
 # Pladsholder i payloaden for et firma der ikke findes i SBSYS endnu. Firmaet
 # oprettes først i send(), så en dry-run aldrig opretter noget.
 OPRET_FIRMA = "_opret_firma"
+# En ophørt institution uden P-nummer (Børnegalaxen, 29-12-2026) står i
+# gruppe_pnummer/pnummer_firma som "CVR:<cvr>". Den findes og oprettes så som
+# juridisk enhed på CVR-nummeret, uden P-nummer.
+CVR_PRAEFIKS = "CVR:"
+
+
+def cvr_noegle(noegle: str) -> str | None:
+    """CVR-nummeret hvis nøglen er "CVR:<cvr>", ellers None (et P-nummer)."""
+    tekst = (noegle or "").strip()
+    if not tekst.upper().startswith(CVR_PRAEFIKS):
+        return None
+    return tekst[len(CVR_PRAEFIKS):].strip() or None
 
 
 def gruppe_navn(raekke: dict[str, Any]) -> str | None:
@@ -1297,12 +1309,21 @@ class SagLoader(Loader[Sag]):
             return self._firma_cache[pnummer]
         e = self.k.endpoints
         op = e.operation("soeg_firma")
+        cvr = cvr_noegle(pnummer)
+        felt_p, felt_cvr = e.felt("firma", "pnummer"), e.felt("firma", "cvr")
+        kriterie = {felt_cvr: cvr} if cvr else {felt_p: pnummer}
         svar = self.k.klient.kald(op.metode, op.sti, operation="api_firma_search",
-                                  json={e.felt("firma", "pnummer"): pnummer},
-                                  forventede_status=(200, 204, 404))
+                                  json=kriterie, forventede_status=(200, 204, 404))
+
+        def _passer(r: dict[str, Any]) -> bool:
+            p_svar = str(r.get(felt_p) or "").strip()
+            if cvr:
+                # Den juridiske enhed: samme CVR og intet P-nummer.
+                return str(r.get(felt_cvr) or "").strip() == cvr and not p_svar
+            return p_svar == pnummer
+
         traef = [r for r in e.soegningstraef(svar.krop)
-                 if isinstance(r, dict) and str(r.get(e.felt("firma", "pnummer")) or "").strip()
-                 == pnummer and _foerste(r, "Id", "id") is not None]
+                 if isinstance(r, dict) and _passer(r) and _foerste(r, "Id", "id") is not None]
         if not traef:
             return None
         if len(traef) > 1:
@@ -1356,7 +1377,8 @@ class SagLoader(Loader[Sag]):
 
     def _firma_krop(self, pnummer: str, data: dict[str, Any]) -> dict[str, Any]:
         """FirmaDtoV11 som SBSYS' brugerflade selv sender (RequestLog 16-12-2026):
-        navn, CVR, P-nummer, beliggenhedsadresse og hovedbranche."""
+        navn, CVR, P-nummer, beliggenhedsadresse og hovedbranche. En
+        "CVR:"-nøgle giver den juridiske enhed: CVR, intet P-nummer."""
         e = self.k.endpoints
         adresse = {k: v for k, v in {
             "Adresse1": data.get("vej"),
@@ -1368,13 +1390,15 @@ class SagLoader(Loader[Sag]):
             "LandeKode": data.get("land") or "DK",
             "ErBeskyttet": False,
         }.items() if v is not None}
+        cvr = cvr_noegle(pnummer)
         krop: dict[str, Any] = {
             e.felt("firma", "navn"): data["navn"],
-            e.felt("firma", "cvr"): self.k.kodelister.slaa_op(FIRMA_LISTE, pnummer,
-                                                              paakraevet=False),
-            e.felt("firma", "pnummer"): pnummer,
-            "ErJuridiskEnhed": False,
-            "Reklamebeskyttelse": False,
+            e.felt("firma", "cvr"): cvr or self.k.kodelister.slaa_op(FIRMA_LISTE, pnummer,
+                                                                     paakraevet=False),
+            # Uden P-nummer er det den juridiske enhed (CVR) selv.
+            e.felt("firma", "pnummer"): None if cvr else pnummer,
+            "ErJuridiskEnhed": bool(cvr),
+            "Reklamebeskyttelse": bool(data.get("reklamebeskyttet")),
             "TilmeldtDigitalPost": False,
             "Adresse": adresse,
         }
