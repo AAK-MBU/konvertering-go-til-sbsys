@@ -48,11 +48,13 @@ class Kilde:
 #   udelad_sag         GOSagsID -> handling ignorer: sagen konverteres ikke
 #   gruppe_pnummer     GO's gruppe (Cases.Gruppe uden "Gruppe: ") -> P-nummer
 #   sag_pnummer        GOSagsID -> P-nummer, når gruppen dækker flere institutioner
+#   elm_uregistreret   ELM-institutionsnummer -> ja: lukkede mapper oprettes med låst
+#                      adgang uden registrering (institutionen findes ikke i SBSYS)
 #   pnummer_firma      P-nummer -> CVR-nummer; navn og adresse fra CVR i sbsys_tekst
 HAANDHOLDTE = frozenset({"tilbudsfelt", "tilbudsfeltvaerdi", "elm_delforloeb", "udelad_sag",
                          "boerneterapi_delforloeb", "elm_institution", "elm_skabelon",
                          "elm_behandler", "gruppe_pnummer", "sag_pnummer", "pnummer_firma",
-                         "elm_institution_id"})
+                         "elm_institution_id", "elm_uregistreret"})
 
 # GO's kolonnenavne ender på _go; det er bevidst, så man kan se hvilken
 # side af mapningen man står på, når man læser en SELECT.

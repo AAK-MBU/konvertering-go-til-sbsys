@@ -56,6 +56,9 @@ REGLER = {
     "status_ikke_sat": "sagens status kunne ikke sættes i SBSYS",
     "dm_adgang_ikke_sat": "lukket mappe oprettet, men adgangslisten er ikke sat - tjek mappen",
     "dm_ikke_registreret": "lukket mappe oprettet, men ikke registreret som digital mappe",
+    "dm_institution_ikke_i_sbsys": ("lukket mappe oprettet med låst adgang - institutionen findes "
+                                    "ikke i SBSYS, så den er ikke registreret som digital mappe"),
+    "dm_adgang_ikke_laast": "lukket mappe for institution uden for SBSYS - adgangen kunne ikke låses",
     "dm_ikke_genaabnet": "mappen blev lukket for tidligt og kunne ikke genåbnes - dokumenterne venter",
 }
 

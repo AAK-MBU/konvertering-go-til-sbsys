@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from konvertering.loaders.elm import OPRETTET, mappe_praefiks, mappe_titel
-from konvertering.loaders.sag import DM_OPRET, SagLoader
+from konvertering.loaders.sag import DM_OPRET, MappeIkkeRegistreret, SagLoader
 from konvertering.mapping import Kodelister, Opslag
 from konvertering.sagskoersel import skal_i_koeen
 from konvertering.sbsys.endpoints import Endpoints
@@ -292,7 +292,12 @@ def test_listerne_daekker_de_samme_numre():
             r = list(csv.DictReader(f, delimiter=";"))
         assert all(x["sbsys_vaerdi"] for x in r)
         numre.append({x["go_vaerdi"] for x in r})
-    assert numre[0] == numre[1] == numre[2] and "751090" in numre[0]
+    # Institutioner der ikke findes i SBSYS (elm_uregistreret) har ingen
+    # systembruger-id i arket - de får MBU-systemkontoen (29-12-2026).
+    with (Path("mapping") / "elm_uregistreret.csv").open(encoding="utf-8", newline="") as f:
+        uregistreret = {x["go_vaerdi"] for x in csv.DictReader(f, delimiter=";")}
+    assert numre[0] == numre[1] == numre[2] | uregistreret and "751090" in numre[0]
+    assert uregistreret <= numre[0], "et uregistreret nummer skal have navn og skabelon"
 
 
 # -- Registrering som digital mappe i core-API'et (21-12-2026) -------------
@@ -444,7 +449,7 @@ def test_payload_viser_registreringen():
     loader = v.loader()
     p = loader.payload(loader.byg(v.raekke()))
     assert p[DM_OPRET] == {"institution": "Langagerskolen", "institution_type": "Uddannelse",
-                           "institution_id": 7228, "gruppe": "G1"}
+                           "institution_id": 7228, "gruppe": "G1", "uregistreret": False}
 
 
 def test_uden_institution_i_sbsys_oprettes_mappen_ikke():
@@ -613,3 +618,77 @@ def test_allerede_lukket_mappe_lukkes_ikke_igen():
     assert loader.luk_digital_mappe(NR) is True
     assert not v.status_put
     assert v.registrerede and v.adgang_put
+
+
+# -- Institution der ikke findes i SBSYS (29-12-2026) -----------------------
+# Oprettes, lukkes og får LÅST adgang, men registreres ikke som digital mappe.
+
+def _uregistreret(v: Verden, **kw) -> SagLoader:
+    loader = v.loader(inst_id=None, elm_uregistreret="ja", **kw)
+    loader._brugere._systemkonto = 1460
+    return loader
+
+
+def test_uregistreret_institution_oprettes_med_systemkontoen():
+    v = Verden()
+    loader = _uregistreret(v, elm_behandler=None)
+    p = loader.payload(loader.byg(v.raekke()))
+    assert p[DM_OPRET]["uregistreret"] is True and p[DM_OPRET]["institution_id"] is None
+    assert p["SagsBehandlerID"] == 1460, "arket har ingen systembruger-id: MBU-systemkontoen"
+    v.koer(loader)
+    assert len(v.oprettelser()) == 1
+
+
+def test_uregistreret_faar_laast_adgang_lige_efter_oprettelsen():
+    v = Verden()
+    v.koer(_uregistreret(v))
+    assert v.adgang_put and v.adgang_put[0]["Sikkerhedsgrupper"] == [] \
+        and v.adgang_put[0]["Brugere"] == []
+    assert not [k for k in v.kald_log if k[1].endswith("/status")], "lukkes først til sidst"
+
+
+def test_uregistreret_lukkes_men_registreres_ikke_og_bliver_pending():
+    v = Verden()
+    loader = _uregistreret(v)
+    v.koer(loader)
+    v.adgang = {"Id": 77, "Sikkerhedsgrupper": [{"Id": 2200}], "Brugere": []}
+    with pytest.raises(MappeIkkeRegistreret) as e:
+        loader.luk_digital_mappe(NR)
+    assert v.status_put and v.status_put[-1]["SagsStatusID"] == 4, "mappen ER lukket"
+    assert not v.registrerede, "ingen institution i SBSYS at registrere på"
+    assert not [k for k in v.kald_log if k[1] == "/api/institutionsikkerhedsgruppe/search"]
+    assert v.adgang["Sikkerhedsgrupper"] == [], "låst igen ved lukningen"
+    assert "adgangen er låst" in str(e.value) and "751090" in str(e.value)
+
+
+def test_uregistreret_kraever_ikke_core_api():
+    v = Verden()
+    loader = v.loader(core=False, inst_id=None, elm_uregistreret="ja")
+    assert DM_OPRET in loader.payload(loader.byg(v.raekke()))
+
+
+def test_uden_ja_i_listen_oprettes_ukendt_institution_stadig_ikke():
+    v = Verden()
+    loader = v.loader(inst_id=None)
+    with pytest.raises(ValideringsFejl) as e:
+        loader.payload(loader.byg(v.raekke()))
+    assert e.value.regel == "elm_institution_ukendt"
+
+
+def test_laasning_der_fejler_giver_advarsel_og_siges_i_beskeden():
+    v = Verden()
+    loader = _uregistreret(v)
+    v.koer(loader)
+    afvist = []
+    loader._afvis = lambda n, regel, *a, **kw: afvist.append(regel)  # type: ignore[method-assign]
+    v.adgang = {"Id": 77, "Sikkerhedsgrupper": [{"Id": 2200}], "Brugere": []}
+    orig = v.kald
+
+    def kald(metode, sti, **kw):
+        if metode == "PUT" and sti.endswith("/securityset"):
+            raise ForbigaaendeFejl("500", http_status=500)
+        return orig(metode, sti, **kw)
+    v.kald = kald  # type: ignore[method-assign]
+    with pytest.raises(MappeIkkeRegistreret) as e:
+        loader.luk_digital_mappe(NR)
+    assert "dm_adgang_ikke_laast" in afvist and "IKKE låses" in str(e.value)

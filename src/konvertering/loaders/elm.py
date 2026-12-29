@@ -50,6 +50,11 @@ BEHANDLER_LISTE = "elm_behandler"
 # institutionType). Fra SbsysNetDrift_BoernOgUnge External*Reference.ExternalKey
 # (LIS' nøgler = GO's numre), 21-12-2026. Bruges til at registrere de mapper vi opretter.
 INSTITUTION_ID_LISTE = "elm_institution_id"
+# Institutioner der IKKE findes i SBSYS' institutionsregister, men hvis lukkede
+# mapper alligevel oprettes (29-12-2026): oprettet, lukket og med LÅST adgang,
+# men ikke registreret som digital mappe. Kun numre der står her - ét ja pr.
+# institution. Registrering og adgang afventer en beslutning.
+UREGISTRERET_LISTE = "elm_uregistreret"
 # Skabelonens type -> institutionType i core-API'et (DigitalMappe.InstitutionType 0/1/2).
 DM_INSTITUTIONSTYPE = {"1": "Uddannelse", "4": "Uddannelse", "2": "DagtilbudAfdeling",
                        "5": "DagtilbudAfdeling", "3": "Klub", "6": "Klub"}

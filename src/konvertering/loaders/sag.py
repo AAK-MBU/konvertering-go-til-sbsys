@@ -32,6 +32,7 @@ from .elm import (
     INSTITUTION_LISTE,
     OPRETTET,
     SKABELON_LISTE,
+    UREGISTRERET_LISTE,
     DigitalMapper,
     mappe_praefiks,
     mappe_titel,
@@ -64,6 +65,12 @@ log = logging.getLogger(__name__)
 class MappeIkkeLukket(Exception):
     """En digital mappe vi har oprettet, kunne ikke lukkes (23-12-2026).
     Sagskørslen gør workitemet pending i stedet for færdigt."""
+
+
+class MappeIkkeRegistreret(MappeIkkeLukket):
+    """Mappen ER oprettet og lukket, men institutionen findes ikke i SBSYS, så
+    den kan ikke registreres som digital mappe og har låst adgang (29-12-2026).
+    Workitemet bliver pending med en læsbar grund, indtil det er besluttet."""
 
 # PartDto's CPR-felt (CreateSagFromSkabelonDto.PrimaryPart / Parts). Ikke det
 # samme navn som i personsøgningen (CprNummer) — SBSYS staver det forskelligt.
@@ -565,10 +572,17 @@ class SagLoader(Loader[Sag]):
             if e.regel != "dm_ikke_fundet" or not soeskende or not all(
                     (s.get("status_go") or "").strip() == "Lukket" for s in soeskende):
                 raise
-        # Kan mappen ikke registreres som DM bagefter, oprettes den slet ikke.
+        # Kan mappen ikke registreres som DM bagefter, oprettes den slet ikke -
+        # medmindre institutionen står i elm_uregistreret (29-12-2026): så
+        # oprettes den med låst adgang og registreres ikke.
         # Først: findes institutionen i SBSYS? Så grunden bliver den rigtige.
-        type_, inst_id = self._dm_institution(objekt)
-        if not (objekt.elm_skabelon and objekt.elm_behandler):
+        uregistreret = self._uregistreret(objekt)
+        type_, inst_id = (None, None) if uregistreret else self._dm_institution(objekt)
+        behandler = objekt.elm_behandler
+        if uregistreret and not behandler and objekt.elm_skabelon:
+            # Arket har ingen systembruger-id for de røde rækker: MBU-systemkontoen.
+            behandler = str(self._brugere.systemkonto())
+        if not (objekt.elm_skabelon and behandler):
             # Institutionen findes i SBSYS, men har ingen digitale mapper at tage
             # skabelon og systembruger fra (fx 12 dagplejere). Springes over,
             # besluttet 23-12-2026 - de oprettes i hånden.
@@ -588,7 +602,7 @@ class SagLoader(Loader[Sag]):
                 "mappen oprettes ikke, før det er besluttet hvad der skal ske med "
                 "kladderne (23-12-2026)",
                 regel="dm_har_kladder", felt="kladde", vaerdi=objekt.elm_nummer)
-        if getattr(self.k, "core_klient", None) is None:
+        if not uregistreret and getattr(self.k, "core_klient", None) is None:
             raise ValideringsFejl(
                 "SBSYS_CORE_BASE_URL er ikke sat - mappen kunne ikke registreres som digital "
                 "mappe, så den oprettes ikke", regel="dm_kan_ikke_registreres", felt="institution")
@@ -598,9 +612,10 @@ class SagLoader(Loader[Sag]):
         # Registreringen (type, id, gruppe) sker når mappen lukkes; den står her
         # så --vis-payload viser den.
         return {DM_OPRET: {"institution": objekt.elm_institution, "institution_type": type_,
-                           "institution_id": inst_id, "gruppe": self._dm_gruppe(soeskende)},
+                           "institution_id": inst_id, "gruppe": self._dm_gruppe(soeskende),
+                           "uregistreret": uregistreret},
                 **e_.byg_payload("sag", {"skabelon": objekt.elm_skabelon,
-                                         "ansvarlig": objekt.elm_behandler}),
+                                         "ansvarlig": behandler}),
                 e_.felt("sag", "primaer_part"): part, e_.felt("sag", "parter"): [part]}
 
     def _elm_soeskende(self, objekt: Sag) -> list[dict[str, Any]]:
@@ -674,6 +689,10 @@ class SagLoader(Loader[Sag]):
             raise ForbigaaendeFejl(f"Mappen oprettes af en anden worker lige nu: {fejl}") from fejl
         self._mapper.husk(int(sag_id), str(objekt.elm_skabelon))
         log.info("ELM %s: digital mappe oprettet (sag %s)", kort_noegle(objekt.kilde_noegle), sag_id)
+        if self._uregistreret(objekt):
+            # Med det samme: ellers har mappen skabelonens standardgruppe, mens
+            # dokumenterne lægges ind.
+            self._laas_adgang(objekt, str(sag_id))
         self._saet_kommentar(objekt, str(sag_id), mappe_praefiks(objekt.kilde_noegle).rstrip("-"))
         return str(sag_id), tekst
 
@@ -716,7 +735,7 @@ class SagLoader(Loader[Sag]):
             # Allerede lukket (fx af en anden undermappe): ingen ny linje i
             # statushistorikken. Registrering og adgangsliste tjekkes stadig.
             log.info("ELM: sag %s er allerede lukket", sag_id)
-            self._registrer_digital_mappe(objekt, sag_id)
+            self._efter_lukning(objekt, sag_id)
             return True
         if not self._saet_status(objekt, sag_id, self.k.endpoints.byg_payload(
                 "sagsstatus", {"status": objekt.status, "kommentar": STATUSKOMMENTAR})):
@@ -726,8 +745,66 @@ class SagLoader(Loader[Sag]):
                 f"Mappen (sag {sag_id}) kunne ikke lukkes i SBSYS - se konv.afvist "
                 f"(status_ikke_sat)")
         log.info("ELM: alle dokumenter i mappen er inde - status sat på sag %s", sag_id)
-        self._registrer_digital_mappe(objekt, sag_id)
+        self._efter_lukning(objekt, sag_id)
         return True
+
+    def _uregistreret(self, objekt: Sag) -> bool:
+        """Står institutionen i elm_uregistreret (findes ikke i SBSYS, men dens
+        lukkede mapper oprettes alligevel)?"""
+        return bool(objekt.elm_nummer) and bool(self.k.kodelister.slaa_op(
+            UREGISTRERET_LISTE, objekt.elm_nummer, paakraevet=False))
+
+    def _efter_lukning(self, objekt: Sag, sag_id: str) -> None:
+        """Efter lukningen: registrér som digital mappe og sæt adgangen - eller,
+        for en institution der ikke findes i SBSYS, lås adgangen og gør
+        workitemet pending, så det kan findes og gøres færdigt senere."""
+        if not self._uregistreret(objekt):
+            self._registrer_digital_mappe(objekt, sag_id)
+            return
+        laast = self._laas_adgang(objekt, sag_id)
+        besked = (f"Mappen er oprettet og lukket (sag {sag_id}), men institutionen "
+                  f"{objekt.elm_nummer} findes ikke i SBSYS - den er ikke registreret som "
+                  f"digital mappe" + (", og adgangen er låst" if laast else
+                                      ", og adgangen kunne IKKE låses - se dm_adgang_ikke_laast")
+                  + ". Afventer beslutning om institution og adgang.")
+        self._afvis(objekt.kilde_noegle, "dm_institution_ikke_i_sbsys", "advarsel", besked,
+                    felt="digital_mappe", vaerdi=objekt.elm_nummer)
+        raise MappeIkkeRegistreret(besked)
+
+    def _laas_adgang(self, objekt: Sag, sag_id: str) -> bool:
+        """Adgangslisten på mappen := ingen grupper og ingen personer, så kun
+        sagsbehandleren (systembrugeren) ser den, indtil adgangen er besluttet
+        (29-12-2026). Kører igen ved hver genkørsel. True hvis den er låst."""
+        e = self.k.endpoints
+        kontekst = {"objekt_type": "sag", "kilde_noegle": objekt.kilde_noegle}
+        try:
+            hent = e.operation("hent_adgangsliste", sag_id=sag_id)
+            liste = self.k.klient.kald(hent.metode, hent.sti, operation="hent_adgangsliste",
+                                       forventede_status=hent.forventede_status,
+                                       kontekst=kontekst).krop
+            if not isinstance(liste, dict):
+                raise PermanentFejl("hent_adgangsliste: svaret er ikke en adgangsliste")
+            if not liste.get("Sikkerhedsgrupper") and not liste.get("Brugere"):
+                return True
+            foer = [g.get("Id") for g in liste.get("Sikkerhedsgrupper") or [] if isinstance(g, dict)]
+            liste["Sikkerhedsgrupper"] = []
+            liste["Brugere"] = []
+            put = e.operation("opdater_adgangsliste", sag_id=sag_id)
+            self.k.klient.kald(put.metode, put.sti, operation="opdater_adgangsliste",
+                               json=liste, forventede_status=put.forventede_status,
+                               kontekst=kontekst)
+            log.info("ELM: sag %s - adgangen låst (ingen grupper/personer; før: %s)",
+                     sag_id, foer)
+            return True
+        except (VaertsnavnFejl, CertifikatFejl):
+            raise
+        except (PermanentFejl, ForbigaaendeFejl) as fejl:
+            log.warning("ELM: sag %s - adgangen kunne ikke låses: %s", sag_id, maskér(str(fejl)))
+            self._afvis(objekt.kilde_noegle, "dm_adgang_ikke_laast", "advarsel",
+                        f"Mappen (sag {sag_id}) for en institution der ikke findes i SBSYS, "
+                        f"kunne ikke få låst adgang: {maskér(str(fejl))}",
+                        felt="adgangsliste", vaerdi=None)
+            return False
 
     def _vores_mappe(self, sag_noegle: str) -> str | None:
         """SBSYS-id'et på undermappens mappe, hvis det er en mappe VI har
