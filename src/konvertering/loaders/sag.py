@@ -198,6 +198,10 @@ def supplerende_azer(raekke: dict[str, Any]) -> list[str]:
 # CVR (pnummer_firma). PPR 20-12-2026: også de andre PPR-sager uden CPR under
 # en gruppe ligger på skolen eller dagtilbuddet.
 GRUPPE_LISTE = "gruppe_pnummer"
+# Pr. sag (29-12-2026): en gruppe der dækker flere institutioner (UngiAarhus:
+# flere klubber) giver ikke ét P-nummer. GOSagsID -> P-nummer, slås op FØR
+# gruppen. Kun ud fra GO's indsats eller PPR's bekræftelse - aldrig gættet.
+SAG_PNUMMER_LISTE = "sag_pnummer"
 FIRMA_LISTE = "pnummer_firma"
 GRUPPE_PRAEFIKS = "Gruppe:"
 # Pladsholder i payloaden for et firma der ikke findes i SBSYS endnu. Firmaet
@@ -302,11 +306,16 @@ class SagLoader(Loader[Sag]):
     def _gruppe_pnummer(self, raekke: dict[str, Any]) -> str | None:
         """P-nummeret for en PPR-sag uden CPR i en gruppe, ellers None.
 
-        Gruppen skal stå i gruppe_pnummer. Mangler den, eller er den
-        uafklaret (tom sbsys_vaerdi), afvises sagen med ManglerMapping - den
-        gættes aldrig, og den sendes ikke uden part."""
+        Først sag_pnummer (sagen selv, 29-12-2026), så gruppen. Gruppen skal
+        stå i gruppe_pnummer. Mangler den, eller er den uafklaret (tom
+        sbsys_vaerdi), afvises sagen med ManglerMapping - den gættes aldrig,
+        og den sendes ikke uden part."""
         if organisering(raekke) != "PPR" or (raekke.get("primaer_part_noegle") or "").strip():
             return None
+        pr_sag = self.k.kodelister.slaa_op(
+            SAG_PNUMMER_LISTE, str(raekke.get("kilde_noegle") or ""), paakraevet=False)
+        if pr_sag:
+            return pr_sag
         gruppe = gruppe_navn(raekke)
         if gruppe is None:
             return None

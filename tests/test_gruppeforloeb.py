@@ -138,6 +138,42 @@ def test_ukendt_eller_uafklaret_gruppe_afvises(gruppe):
         _loader(Klient())._gruppe_pnummer(_raekke(gruppe))
 
 
+# --- pr. sag (29-12-2026): en gruppe med flere institutioner ---------------
+
+KLUB = "1003363046"
+
+
+def _loader_med_sag_pnummer() -> SagLoader:
+    loader = _loader(Klient())
+    loader.k.kodelister = _kodelister(**{
+        "sag_pnummer|PPR-2022-000147-007": Opslag(KLUB, "map")})
+    return loader
+
+
+def test_sagens_eget_p_nummer_vinder_over_en_uafklaret_gruppe():
+    """UngiAarhus dækker flere klubber: klubben står pr. sag, ikke pr. gruppe."""
+    raekke = {**_raekke("Gruppe: UngiAarhus"), "kilde_noegle": "PPR-2022-000147-007"}
+    assert _loader_med_sag_pnummer()._gruppe_pnummer(raekke) == KLUB
+
+
+def test_sagens_eget_p_nummer_virker_ogsaa_uden_gruppe():
+    """-007 er en Psykolog-sag uden gruppe; PPR har givet klubben."""
+    raekke = {**_raekke(None), "kilde_noegle": "PPR-2022-000147-007"}
+    assert _loader_med_sag_pnummer()._gruppe_pnummer(raekke) == KLUB
+
+
+def test_andre_sager_i_gruppen_afvises_stadig():
+    raekke = {**_raekke("Gruppe: UngiAarhus"), "kilde_noegle": "PPR-2022-000147-005"}
+    with pytest.raises(ManglerMapping):
+        _loader_med_sag_pnummer()._gruppe_pnummer(raekke)
+
+
+def test_barnet_vinder_over_sagens_p_nummer():
+    """Har sagen et CPR, er barnet parten - listen bruges kun uden CPR."""
+    raekke = {**_raekke(None, cpr="0101011234"), "kilde_noegle": "PPR-2022-000147-007"}
+    assert _loader_med_sag_pnummer()._gruppe_pnummer(raekke) is None
+
+
 # --- parten ----------------------------------------------------------------
 
 def test_eksisterende_firma_bliver_primaer_part():

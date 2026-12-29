@@ -47,10 +47,11 @@ class Kilde:
 #   boerneterapi_delforloeb  <GO-mappe> -> delforløbets navn i SBSYS
 #   udelad_sag         GOSagsID -> handling ignorer: sagen konverteres ikke
 #   gruppe_pnummer     GO's gruppe (Cases.Gruppe uden "Gruppe: ") -> P-nummer
+#   sag_pnummer        GOSagsID -> P-nummer, når gruppen dækker flere institutioner
 #   pnummer_firma      P-nummer -> CVR-nummer; navn og adresse fra CVR i sbsys_tekst
 HAANDHOLDTE = frozenset({"tilbudsfelt", "tilbudsfeltvaerdi", "elm_delforloeb", "udelad_sag",
                          "boerneterapi_delforloeb", "elm_institution", "elm_skabelon",
-                         "elm_behandler", "gruppe_pnummer", "pnummer_firma",
+                         "elm_behandler", "gruppe_pnummer", "sag_pnummer", "pnummer_firma",
                          "elm_institution_id"})
 
 # GO's kolonnenavne ender på _go; det er bevidst, så man kan se hvilken
