@@ -221,6 +221,44 @@ def test_elm_kladde_knyttes_til_delforloebet_bagefter():
     assert not afviste
 
 
+def _vores(k, nummer="OPRETTET digital mappe: 28.00.00-G01-1-26"):
+    """id_map siger: undermappens mappe er oprettet af konverteringen."""
+    post = SimpleNamespace(sbsys_id="437", sbsys_nummer=nummer)
+    k.idmap = SimpleNamespace(hent=lambda t, _n: post if str(getattr(t, "value", t)) == "sag" else None,
+                              sbsys_id=lambda *_a: "437")
+    return k
+
+
+def test_kladde_i_vores_lukkede_mappe_journaliseres():
+    """30-12-2026: SBSYS kan ikke lukke en sag med kladder. I en mappe VI har
+    oprettet, journaliseres GO-kladden som et almindeligt dokument."""
+    k, afviste = _k()
+    loader, raekke = _dokloader(_vores(k), kladde=True)
+    d = loader.byg(raekke)
+    assert d.er_kladde is False and d.beskrivelse is None
+    loader.send(d, loader.payload(d))
+    stier = [x["sti"] for x in k.klient.log if x["metode"] == "POST"]
+    assert stier[-1] == "/api/dokument/journaliser/1731"
+    assert "/api/kladde" not in stier
+    assert not afviste
+
+
+def test_kladde_i_sbsys_egen_mappe_forbliver_kladde():
+    k, _ = _k()
+    loader, raekke = _dokloader(_vores(k, nummer="EKSISTERENDE digital mappe: 1"), kladde=True)
+    k.db.hent_en = lambda sql, *_p: {"vores": 0} if "AS vores" in sql else {"cpr": "0101011234"}
+    assert loader.byg(raekke).er_kladde is True
+
+
+@pytest.mark.parametrize("organisering", ["PPR", "BOR", "EMN"])
+def test_kladde_uden_for_elm_forbliver_kladde(organisering):
+    """Kun ELM: andre områders kladder røres aldrig, heller ikke hvis id_map
+    skulle ligne en af vores mapper."""
+    k, _ = _k()
+    loader, raekke = _dokloader(_vores(k), kladde=True)
+    assert loader.byg({**raekke, "sag_organisering": organisering}).er_kladde is True
+
+
 def test_almindeligt_dokument_er_uroert():
     from konvertering.loaders.dokument import DELFORLOEB
 

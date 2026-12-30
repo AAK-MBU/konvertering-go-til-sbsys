@@ -39,7 +39,7 @@ from .base import Loader, boelge_filter
 from .boerneterapien import delforloeb_navn, go_mappe
 from .brugere import BrugerOpslag, find_az
 from .elm import ELM, DigitalMapper
-from .sag import TVUNGEN_SAGSBEHANDLER
+from .sag import TVUNGEN_SAGSBEHANDLER, vores_mappe_id
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +100,16 @@ class DokumentLoader(Loader[Dokument]):
     def byg(self, raekke: dict[str, Any]) -> Dokument:
         m = self.k.kodelister
         retning = (raekke.get("retning") or "internt").lower()
+        elm = (raekke.get("sag_organisering") or "").strip().upper() == ELM
+        kladde = bool(raekke.get("er_kladde"))
+        if kladde and elm and vores_mappe_id(self.k, str(raekke["sag_noegle"])):
+            # KUN her: en GO-kladde i en digital mappe VI har oprettet. Mappen
+            # skal lukkes, og SBSYS kan ikke lukke en sag med kladder - så
+            # kladden journaliseres som et almindeligt dokument (besluttet
+            # 30-12-2026). Alle andre kladder (PPR, BOR, EMN, Børneterapien og
+            # ELM i SBSYS' egne mapper) forbliver kladder.
+            kladde = False
+            raekke = {**raekke, "er_kladde": 0}
         return Dokument(
             kilde_noegle=str(raekke["kilde_noegle"]),
             sag_noegle=str(raekke["sag_noegle"]),
@@ -110,16 +120,14 @@ class DokumentLoader(Loader[Dokument]):
             forfatter=self._forfatter(raekke),
             retning=Retning(retning) if retning in Retning.__members__.values() else Retning.INTERNT,
             version=raekke.get("version"),
-            er_kladde=bool(raekke.get("er_kladde")),
-            beskrivelse=go_oplysninger(raekke) if raekke.get("er_kladde") else None,
+            er_kladde=kladde,
+            beskrivelse=go_oplysninger(raekke) if kladde else None,
             fil_sti=raekke.get("fil_relativ_sti"),
             fil_navn=raekke.get("fil_navn"),
             fil_stoerrelse=raekke.get("fil_stoerrelse"),
             fil_sha256=raekke.get("fil_sha256"),
             mime=raekke.get("mime"),
-            elm_undermappe=((raekke.get("sag_undermappe") or "").strip()
-                            if (raekke.get("sag_organisering") or "").strip().upper() == ELM
-                            else None),
+            elm_undermappe=(raekke.get("sag_undermappe") or "").strip() if elm else None,
             terapi_mappe=go_mappe(raekke),
         )
 

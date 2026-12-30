@@ -567,10 +567,12 @@ class SagLoader(Loader[Sag]):
             return {DIGITAL_MAPPE: self._mapper.find(_formatér_nummer(cpr, False),
                                                      objekt.elm_institution)}
         except ValideringsFejl as e:
-            # Kun når ALLE undermapper er lukkede i GO. En åben uden mappe er
-            # en afvigelse et menneske skal se på.
-            if e.regel != "dm_ikke_fundet" or not soeskende or not all(
-                    (s.get("status_go") or "").strip() == "Lukket" for s in soeskende):
+            # Ingen mappe på institutionen: den oprettes som LUKKET - også når
+            # en undermappe er åben i GO. Barnet er ikke længere tilknyttet
+            # institutionen; det er bare først registreret i GO efter NC's
+            # dataleverance (besluttet 30-12-2026). Før 30-12 stoppede en åben
+            # undermappe her med dm_ikke_fundet.
+            if e.regel != "dm_ikke_fundet" or not soeskende:
                 raise
         # Kan mappen ikke registreres som DM bagefter, oprettes den slet ikke -
         # medmindre institutionen står i elm_uregistreret (29-12-2026): så
@@ -592,16 +594,10 @@ class SagLoader(Loader[Sag]):
                 f"mappe oprettes ikke (besluttet 23-12-2026)",
                 regel="elm_institution_uden_mapper", felt="institution",
                 vaerdi=objekt.elm_nummer)
-        # SBSYS vil ikke lukke en sag med kladder ("Der er Uhåndterede
-        # kladder!", sag 119119 23-12-2026). Mappen oprettes derfor slet ikke,
-        # før det er besluttet hvad der skal ske med kladderne - intet halvt
-        # i SBSYS. Besluttet 23-12-2026.
-        if self._mappen_har_kladder(objekt):
-            raise ValideringsFejl(
-                "Barnets mappe har kladder, og SBSYS kan ikke lukke en sag med kladder - "
-                "mappen oprettes ikke, før det er besluttet hvad der skal ske med "
-                "kladderne (23-12-2026)",
-                regel="dm_har_kladder", felt="kladde", vaerdi=objekt.elm_nummer)
+        # Kladder stopper ikke længere oprettelsen: SBSYS kan ikke lukke en sag
+        # med kladder, så i mapper VI opretter journaliseres GO's kladder som
+        # almindelige dokumenter (DokumentLoader.byg). Besluttet 30-12-2026;
+        # fra 23-12 til 30-12 blev mappen ikke oprettet (dm_har_kladder).
         if not uregistreret and getattr(self.k, "core_klient", None) is None:
             raise ValideringsFejl(
                 "SBSYS_CORE_BASE_URL er ikke sat - mappen kunne ikke registreres som digital "
@@ -724,21 +720,27 @@ class SagLoader(Loader[Sag]):
             objekt = self._byg_elm(raekke)
         except UdeladtMedVilje:
             return False
-        if self._mappen_mangler(objekt, sag_id) != 0 or not objekt.status:
+        # Alle mapper VI opretter skal være lukkede - også når undermappen er
+        # åben i GO (dm_ikke_fundet, besluttet 30-12-2026). Derfor GO's
+        # "Lukket" og ikke undermappens egen status.
+        lukket = self.k.kodelister.slaa_op(
+            "sagsstatus", status_noegle({**raekke, "status_go": "Lukket"}, self.k.kodelister),
+            paakraevet=False)
+        if self._mappen_mangler(objekt, sag_id) != 0 or not lukket:
             return False
         kontekst = {"objekt_type": "sag", "kilde_noegle": sag_noegle}
         try:
             nu = self._sbsys_status(sag_id, kontekst)
         except (PermanentFejl, ForbigaaendeFejl):
             nu = None   # ukendt: luk som før - en ekstra statuslinje skader ikke
-        if nu is not None and str(nu) == str(objekt.status):
+        if nu is not None and str(nu) == str(lukket):
             # Allerede lukket (fx af en anden undermappe): ingen ny linje i
             # statushistorikken. Registrering og adgangsliste tjekkes stadig.
             log.info("ELM: sag %s er allerede lukket", sag_id)
             self._efter_lukning(objekt, sag_id)
             return True
         if not self._saet_status(objekt, sag_id, self.k.endpoints.byg_payload(
-                "sagsstatus", {"status": objekt.status, "kommentar": STATUSKOMMENTAR})):
+                "sagsstatus", {"status": lukket, "kommentar": STATUSKOMMENTAR})):
             # Ikke lukket: ingen registrering og ingen lukket adgangsliste på en
             # åben mappe. Workitemet bliver pending; næste kørsel prøver igen.
             raise MappeIkkeLukket(
@@ -811,13 +813,7 @@ class SagLoader(Loader[Sag]):
         oprettet - også når denne undermappe fandt den via søgningen og ikke
         selv oprettede den (fx et andet GO-institutionsnummer på samme
         institution, 25-12-2026). Mapper SBSYS selv har oprettet: None."""
-        post = self.k.idmap.hent(Objekttype.SAG, sag_noegle)
-        if not post or not post.sbsys_id:
-            return None
-        if (post.sbsys_nummer or "").startswith(OPRETTET):
-            return str(post.sbsys_id)
-        r = self.k.db.hent_en(_VORES_MAPPE, str(post.sbsys_id), OPRETTET)
-        return str(post.sbsys_id) if (r or {}).get("vores") else None
+        return vores_mappe_id(self.k, sag_noegle)
 
     def _mappen_mangler(self, objekt: Sag, sag_id: str) -> int:
         """Dokumenter der endnu ikke er inde i HELE SBSYS-mappen - ikke kun i
@@ -882,20 +878,6 @@ class SagLoader(Loader[Sag]):
                  "kan komme ind", sag_id)
         return True
 
-    def _mappen_har_kladder(self, objekt: Sag) -> bool:
-        """Har nogen af barnets undermapper på institutionen en kladde?"""
-        r = self.k.db.hent_en(
-            """
-            SELECT COUNT(*) AS kladder
-            FROM   stg.sag s
-            JOIN   stg.dokument d ON d.sag_noegle = s.kilde_noegle
-            WHERE  s.kilde_noegle LIKE CAST(? AS VARCHAR(200)) + '%'
-              AND  s.primaer_part_noegle = CAST(? AS VARCHAR(200))
-              AND  JSON_VALUE(s.raa_json, '$.Institution') = ?
-              AND  d.er_kladde = 1
-            """, mappe_praefiks(objekt.kilde_noegle), objekt.primaer_part_noegle,
-            objekt.elm_nummer)
-        return bool((r or {}).get("kladder"))
 
     def payload(self, objekt: Sag) -> dict[str, Any]:
         """Kroppen til POST /api/sag/template — plus det der saettes bagefter.
@@ -1702,6 +1684,18 @@ GENAABNET = ("Genåbnet ved konvertering fra GetOrganized for at tilføje mangle
              "dokumenter - lukkes igen af konverteringen")
 
 # Er mappen (SBSYS-id) en vi har oprettet? Også fundet af en anden undermappe.
+def vores_mappe_id(k: Any, sag_noegle: str) -> str | None:
+    """SBSYS-id'et på undermappens digitale mappe, hvis konverteringen selv har
+    oprettet den (direkte eller via en søskende-undermappe). Ellers None."""
+    post = k.idmap.hent(Objekttype.SAG, sag_noegle)
+    if not post or not post.sbsys_id:
+        return None
+    if (post.sbsys_nummer or "").startswith(OPRETTET):
+        return str(post.sbsys_id)
+    r = k.db.hent_en(_VORES_MAPPE, str(post.sbsys_id), OPRETTET)
+    return str(post.sbsys_id) if (r or {}).get("vores") else None
+
+
 _VORES_MAPPE = """
 SELECT COUNT(*) AS vores
 FROM   konv.id_map

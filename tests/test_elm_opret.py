@@ -204,12 +204,25 @@ def test_findes_mappen_bruges_den_og_lukkes_aldrig():
     assert loader.luk_digital_mappe(NR) is False
 
 
-def test_aaben_uden_mappe_oprettes_ikke():
-    v = Verden(statusser=("Lukket", "Åben"))
+def test_aaben_uden_mappe_oprettes_som_lukket():
+    """30-12-2026: barnet har ingen mappe på institutionen, men undermappen er
+    åben i GO (dm_ikke_fundet). Mappen oprettes og lukkes alligevel - med
+    status Lukket, ikke GO's Åben."""
+    v = Verden(statusser=("Åben", "Lukket"))
     loader = v.loader()
-    with pytest.raises(ValideringsFejl) as e:
-        loader.payload(loader.byg(v.raekke()))
-    assert e.value.regel == "dm_ikke_fundet"
+    assert v.koer(loader) == ("900", f"{OPRETTET}: 17.01-9")
+    assert loader.luk_digital_mappe(NR) is True
+    assert [s["SagsStatusID"] for s in v.status_put] == [4]
+    assert v.registrerede, "registreres som digital mappe"
+
+
+def test_aaben_med_eksisterende_mappe_lukkes_aldrig():
+    v = Verden(statusser=("Åben", "Lukket"),
+               mapper=[{"Id": 7, "Nummer": "n", "SagsTitel": "DM – Barn Barnesen – Langagerskolen"}])
+    loader = v.loader()
+    assert v.koer(loader)[0] == "7"
+    assert not v.oprettelser()
+    assert loader.luk_digital_mappe(NR) is False
 
 
 @pytest.mark.parametrize("liste", ["elm_skabelon", "elm_behandler"])
@@ -398,16 +411,13 @@ def test_ingen_lukkede_grupper_giver_advarsel_og_intet_put():
 
 # -- Kladder og mapper der ikke kan lukkes (23-12-2026) ----------------------
 
-def test_mappe_med_kladder_oprettes_ikke():
-    """SBSYS lukker ikke en sag med kladder (119119). Så oprettes mappen slet
-    ikke - workitemet bliver pending med en grund man kan læse."""
+def test_mappe_med_kladder_oprettes():
+    """30-12-2026: kladder stopper ikke længere oprettelsen - de journaliseres
+    i vores mappe (se test_elm.py), så mappen kan lukkes."""
     v = Verden()
     v.kladder = 1
     loader = v.loader()
-    with pytest.raises(ValideringsFejl) as e:
-        loader.payload(loader.byg(v.raekke()))
-    assert e.value.regel == "dm_har_kladder"
-    assert not v.oprettelser()
+    assert DM_OPRET in loader.payload(loader.byg(v.raekke()))
 
 
 def test_ukendt_institution_vinder_over_kladder():
