@@ -329,3 +329,23 @@ def test_lukket_mappe_genaabnes_foer_dokumenterne(dry_run):
     ld["dokument"].koer_for_sag = lambda n: (raekkefoelge.append("dokumenter"), dok(n))[1]
     s.koer("ELM-1")
     assert raekkefoelge == (["dokumenter"] if dry_run else ["genåbn ELM-1", "dokumenter"])
+
+
+def test_genkoersel_af_uregistreret_mappe_forbliver_pending():
+    """30-12-2026: intet nyt at sende, men mappen er stadig ikke registreret
+    (eller ikke lukket). Det er IKKE 'allerede konverteret' - workitemet skal
+    blive 'pending user', ikke 'complete'."""
+    from konvertering.loaders.sag import MappeIkkeRegistreret
+    from konvertering.sagskoersel import AFVENTER_BRUGER, workitem_udfald
+
+    s, ld = _koersel(Resultat(behandlet=1, sprunget_over=1))
+
+    def luk(_noegle):
+        raise MappeIkkeRegistreret("Mappen er oprettet og lukket (sag 1), men ...")
+
+    ld["sag"].luk_digital_mappe = luk
+    res = s.koer("ELM-2025-000023-002")
+    assert not res.allerede_konverteret
+    handling, tekst = workitem_udfald(res)
+    assert handling == AFVENTER_BRUGER
+    assert "Mappen er oprettet og lukket" in tekst

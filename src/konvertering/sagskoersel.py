@@ -121,8 +121,11 @@ class SagsResultat:
     @property
     def allerede_konverteret(self) -> bool:
         """Sagen og alt dens indhold var konverteret FØR denne kørsel: intet
-        manglede, og intet blev sendt (09-12-2026)."""
-        if self.sag_status != "loaded" or self.skjulte_dokumenter or self.afvigelser:
+        manglede, og intet blev sendt (09-12-2026). En ELM-mappe der ikke er
+        lukket/registreret (ikke_lukket) er IKKE færdig, selv om intet blev
+        sendt - ellers blev en genkørsel 'complete' i ATH (30-12-2026)."""
+        if (self.sag_status != "loaded" or self.skjulte_dokumenter or self.afvigelser
+                or self.ikke_lukket):
             return False
         sag = self.trin.get("sag")
         if sag is None or sag.indlaest:
